@@ -190,7 +190,7 @@ export function PosCashierView({
   return (
     <div className="space-y-6">
       {lastReceipt && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bg-emerald-50 border border-emerald-200 shadow-sm rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
             <div>
@@ -224,12 +224,12 @@ export function PosCashierView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari produk untuk kasir..."
-              className="w-full min-h-[46px] pl-10 pr-4 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+              className="w-full min-h-[46px] pl-10 pr-4 text-sm bg-white border border-slate-200/80 shadow-sm rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
             />
           </div>
 
           {filteredProducts.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+            <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-8 text-center text-sm text-slate-500">
               Tidak ada produk yang cocok untuk dijual.
             </div>
           ) : (
@@ -244,9 +244,9 @@ export function PosCashierView({
                     type="button"
                     disabled={!canAdd}
                     onClick={() => onAddToCart(product)}
-                    className={`text-left p-4 rounded-2xl border transition-all min-h-[96px] flex flex-col justify-between ${
+                    className={`text-left p-4 rounded-xl border shadow-sm transition-all min-h-[96px] flex flex-col justify-between ${
                       canAdd
-                        ? 'bg-white border-slate-200 hover:border-teal-700 active:scale-[0.99]'
+                        ? 'bg-white border-slate-200/80 hover:border-[#0F766E] active:scale-[0.99]'
                         : 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
                     }`}
                   >
@@ -294,11 +294,11 @@ export function PosCashierView({
 
         <form
           onSubmit={handleCheckout}
-          className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 lg:sticky lg:top-20"
+          className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-5 lg:sticky lg:top-20"
         >
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <ShoppingCart className="w-4 h-4 text-teal-800" />
+              <ShoppingCart className="w-4 h-4 text-[#0F766E]" />
               <h2 className="font-display text-lg font-semibold text-slate-900">
                 Keranjang Kasir
               </h2>
@@ -325,13 +325,15 @@ export function PosCashierView({
           )}
 
           {cart.length === 0 ? (
-            <div className="py-10 text-center">
-              <Receipt className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-sm font-medium text-slate-700">
-                Belum ada barang di kasir
+            <div className="py-10 text-center space-y-2.5">
+              <div className="w-12 h-12 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center mx-auto">
+                <Receipt className="w-6 h-6" />
+              </div>
+              <p className="text-sm font-semibold text-slate-800">
+                Keranjang kasir masih kosong
               </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Ketuk kartu produk untuk menambahkannya ke transaksi.
+              <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                Ketuk kartu produk di sebelah kiri untuk mulai menghitung transaksi &amp; HPP otomatis.
               </p>
             </div>
           ) : (
@@ -419,7 +421,7 @@ export function PosCashierView({
                         onClick={() => setPaymentMethod(m.id)}
                         className={`min-h-[42px] text-xs font-semibold rounded-xl border transition-colors ${
                           paymentMethod === m.id
-                            ? 'bg-teal-800 text-white border-teal-800'
+                            ? 'bg-[#0F766E] text-white border-[#0F766E]'
                             : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
@@ -445,7 +447,7 @@ export function PosCashierView({
                       value={cashInput}
                       onChange={(e) => setCashInput(e.target.value)}
                       placeholder={String(totalAmount)}
-                      className="w-full min-h-[44px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                      className="w-full min-h-[44px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                     />
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -469,7 +471,7 @@ export function PosCashierView({
 
                     <div className="flex items-center justify-between pt-1 text-sm">
                       <span className="text-slate-600">Kembalian</span>
-                      <span className="font-semibold text-teal-800 tabular-nums">
+                      <span className="font-semibold text-[#0F766E] tabular-nums">
                         {isCashEnough ? formatRupiah(changeAmount) : 'Kurang'}
                       </span>
                     </div>
@@ -479,7 +481,7 @@ export function PosCashierView({
                 <button
                   type="submit"
                   disabled={processing || !isCashEnough}
-                  className="w-full min-h-[48px] px-5 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
+                  className="w-full min-h-[48px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
                 >
                   {processing ? 'Memproses...' : 'Selesaikan Transaksi'}
                 </button>

@@ -392,7 +392,7 @@ export function PurchasesView({
           {/* Purchase Entry Form */}
           <form
             onSubmit={handleSavePurchase}
-            className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
+            className="lg:col-span-7 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-5"
           >
             <div>
               <h2 className="font-display text-xl font-semibold text-slate-900">
@@ -633,7 +633,7 @@ export function PurchasesView({
               <button
                 type="submit"
                 disabled={savingPurchase || rows.length === 0}
-                className="min-h-[48px] px-6 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
+                className="min-h-[48px] px-6 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
               >
                 {savingPurchase ? 'Menyimpan...' : 'Simpan Pembelian & Update HPP'}
               </button>
@@ -641,7 +641,7 @@ export function PurchasesView({
           </form>
 
           {/* Purchase History Ledger */}
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold text-slate-900">
                 Riwayat Pembelian ({purchases.length})
@@ -715,7 +715,7 @@ export function PurchasesView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleSaveExpense}
-            className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+            className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4"
           >
             <div>
               <h2 className="font-display text-xl font-semibold text-slate-900">
@@ -817,13 +817,13 @@ export function PurchasesView({
             <button
               type="submit"
               disabled={savingExp}
-              className="w-full min-h-[46px] px-5 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 disabled:bg-slate-300 transition-colors"
+              className="w-full min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 transition-colors"
             >
               {savingExp ? 'Menyimpan...' : 'Catat Biaya Operasional'}
             </button>
           </form>
 
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="lg:col-span-7 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
             <h2 className="font-display text-lg font-semibold text-slate-900">
               Daftar Pengeluaran Operasional ({expenses.length})
             </h2>

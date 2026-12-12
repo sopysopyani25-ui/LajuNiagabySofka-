@@ -14,16 +14,22 @@ import {
 } from 'firebase/firestore';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   BarChart3,
   Calculator,
   Edit3,
+  LayoutDashboard,
   LogOut,
   Minus,
   Package,
   PackagePlus,
   Plus,
+  Receipt,
   Search,
+  ShoppingCart,
   Store,
+  Wallet,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -46,6 +52,7 @@ import { ProductModal } from './ProductModal';
 import { PosCashierView } from './PosCashierView';
 import { PurchasesView } from './PurchasesView';
 import { FinancialReportsView } from './FinancialReportsView';
+import { SalesTrendChart } from './SalesTrendChart';
 
 interface DashboardAppProps {
   user: User;
@@ -53,10 +60,10 @@ interface DashboardAppProps {
   isOffline: boolean;
 }
 
-type ActiveTab = 'produk' | 'kasir' | 'pembelian' | 'laporan';
+type ActiveTab = 'dashboard' | 'kasir' | 'produk' | 'pembelian' | 'laporan';
 
 export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('produk');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [transactions, setTransactions] = useState<PosTransaction[]>([]);
   const [purchases, setPurchases] = useState<StorePurchase[]>([]);
@@ -212,9 +219,35 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
       (sum, p) => sum + p.stock * (p.costPrice ?? 0),
       0
     );
-    const lowStockCount = products.filter((p) => p.stock <= 5).length;
+    const lowStockProducts = products.filter((p) => p.stock <= 5);
+    const lowStockCount = lowStockProducts.length;
     const totalSales = transactions.reduce((sum, tx) => sum + tx.totalAmount, 0);
-    return { totalProducts, inventoryCostValue, lowStockCount, totalSales };
+
+    const prodMap = new Map(products.map((p) => [p.id, p]));
+    const totalGrossProfit = transactions.reduce((sum, tx) => {
+      if (typeof tx.grossProfit === 'number') return sum + tx.grossProfit;
+      const cogs =
+        typeof tx.totalCogs === 'number'
+          ? tx.totalCogs
+          : tx.items.reduce(
+              (s, item) =>
+                s +
+                (item.cogsSubtotal ??
+                  (item.unitCost ?? prodMap.get(item.productId)?.costPrice ?? 0) *
+                    item.quantity),
+              0
+            );
+      return sum + (tx.totalAmount - cogs);
+    }, 0);
+
+    return {
+      totalProducts,
+      inventoryCostValue,
+      lowStockProducts,
+      lowStockCount,
+      totalSales,
+      totalGrossProfit,
+    };
   }, [products, transactions]);
 
   const filteredProducts = useMemo(() => {
@@ -350,13 +383,13 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24 md:pb-12">
+    <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-12">
       {/* Compact Sticky Top Header (h-14 = 56px, respects 15% mobile sticky cap) */}
-      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 print:hidden">
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/80 print:hidden">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
           {/* Zone 1: Store Name */}
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-teal-800 text-white flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shrink-0">
               <Store className="w-4 h-4" />
             </div>
             <span className="font-display text-lg font-semibold text-slate-900 truncate">
@@ -364,55 +397,33 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
             </span>
           </div>
 
-          {/* Zone 2: Desktop Navigation */}
+          {/* Zone 2: Desktop Navigation (lg+ viewports; tablets & phones use Bottom Nav) */}
           <nav
             aria-label="Navigasi dashboard"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
+            className="hidden lg:flex items-center gap-6 text-sm font-medium"
           >
-            <button
-              type="button"
-              onClick={() => setActiveTab('produk')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                activeTab === 'produk'
-                  ? 'text-teal-800 border-teal-800'
-                  : 'text-slate-600 border-transparent hover:text-slate-900'
-              }`}
-            >
-              Produk &amp; Stok ({products.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('kasir')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                activeTab === 'kasir'
-                  ? 'text-teal-800 border-teal-800'
-                  : 'text-slate-600 border-transparent hover:text-slate-900'
-              }`}
-            >
-              Kasir {posCartCount > 0 ? `(${posCartCount})` : ''}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('pembelian')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                activeTab === 'pembelian'
-                  ? 'text-teal-800 border-teal-800'
-                  : 'text-slate-600 border-transparent hover:text-slate-900'
-              }`}
-            >
-              Pembelian &amp; Beban
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('laporan')}
-              className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                activeTab === 'laporan'
-                  ? 'text-teal-800 border-teal-800'
-                  : 'text-slate-600 border-transparent hover:text-slate-900'
-              }`}
-            >
-              Laporan Keuangan
-            </button>
+            {(
+              [
+                { id: 'dashboard', label: 'Dashboard' },
+                { id: 'kasir', label: posCartCount > 0 ? `Kasir (${posCartCount})` : 'Kasir' },
+                { id: 'produk', label: `Produk (${products.length})` },
+                { id: 'pembelian', label: 'Pembelian' },
+                { id: 'laporan', label: 'Laporan' },
+              ] as { id: ActiveTab; label: string }[]
+            ).map((navItem) => (
+              <button
+                key={navItem.id}
+                type="button"
+                onClick={() => setActiveTab(navItem.id)}
+                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  activeTab === navItem.id
+                    ? 'text-[#0F766E] border-[#0F766E] font-semibold'
+                    : 'text-slate-600 border-transparent hover:text-slate-900'
+                }`}
+              >
+                {navItem.label}
+              </button>
+            ))}
           </nav>
 
           {/* Zone 3: Logout Action */}
@@ -427,7 +438,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 space-y-6">
         {isOffline && (
           <div
             role="alert"
@@ -457,40 +468,240 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
           </div>
         )}
 
-        {/* Store Summary KPI Strip */}
-        <section
-          aria-label="Ringkasan toko"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"
-        >
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            <p className="text-xs text-slate-500">Total Produk</p>
-            <p className="font-display text-2xl font-bold text-slate-900 tabular-nums mt-1">
-              {metrics.totalProducts}
-            </p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            <p className="text-xs text-slate-500">Nilai Aset Modal (HPP)</p>
-            <p className="font-display text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-1 truncate">
-              {formatRupiah(metrics.inventoryCostValue)}
-            </p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            <p className="text-xs text-slate-500">Stok Menipis (&le;5)</p>
-            <p
-              className={`font-display text-2xl font-bold tabular-nums mt-1 ${
-                metrics.lowStockCount > 0 ? 'text-amber-700' : 'text-slate-900'
-              }`}
+        {/* TAB 0: DASHBOARD UTAMA */}
+        {activeTab === 'dashboard' && (
+          <div className="space-y-6">
+            {/* Hero Greeting + Quick Actions */}
+            <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
+                  Ringkasan {profile.storeName}
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                  Pantau stok, transaksi kasir, dan kesehatan keuangan usaha Anda.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('kasir')}
+                  className="min-h-[44px] px-4 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Mulai Transaksi Kasir</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setIsModalOpen(true);
+                  }}
+                  className="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Package className="w-4 h-4 text-[#0F766E]" />
+                  <span>Tambah Produk</span>
+                </button>
+              </div>
+            </section>
+
+            {/* 4 Icon-Circled Stat Cards */}
+            <section
+              aria-label="Ringkasan statistik toko"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4"
             >
-              {metrics.lowStockCount}
-            </p>
+              <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center shrink-0">
+                  <Package className="w-6 h-6" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500">Total Produk</p>
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums mt-0.5">
+                    {metrics.totalProducts}
+                  </p>
+                  <p className="text-[11px] text-slate-400 tabular-nums truncate mt-0.5">
+                    Aset HPP {formatRupiah(metrics.inventoryCostValue)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500">Stok Menipis</p>
+                  <p
+                    className={`font-display text-2xl sm:text-3xl font-bold tabular-nums mt-0.5 ${
+                      metrics.lowStockCount > 0 ? 'text-amber-600' : 'text-slate-900'
+                    }`}
+                  >
+                    {metrics.lowStockCount}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Produk stok &le; 5 unit
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+                  <ShoppingCart className="w-6 h-6" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500">Transaksi</p>
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums mt-0.5">
+                    {transactions.length}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {purchases.length} kulakan tercatat
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Wallet className="w-6 h-6" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500">Total Omzet</p>
+                  <p className="font-display text-xl sm:text-2xl font-bold text-[#0F766E] tabular-nums mt-0.5 truncate">
+                    {formatRupiah(metrics.totalSales)}
+                  </p>
+                  <p className="text-[11px] text-slate-400 tabular-nums truncate mt-0.5">
+                    Laba kotor {formatRupiah(metrics.totalGrossProfit)}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Chart + Recent Transactions Split */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7">
+                <SalesTrendChart
+                  transactions={transactions}
+                  products={products}
+                  onStartTransaction={() => setActiveTab('kasir')}
+                  compact
+                />
+              </div>
+
+              <section className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900">
+                    Transaksi Terbaru
+                  </h2>
+                  {transactions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('laporan')}
+                      className="text-xs font-semibold text-[#0F766E] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Lihat Laporan</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {transactions.length === 0 ? (
+                  <div className="py-8 px-4 rounded-xl bg-slate-50/80 border border-dashed border-slate-200 text-center space-y-3">
+                    <div className="w-14 h-14 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center mx-auto">
+                      <Receipt className="w-7 h-7" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-slate-900">
+                        Belum ada transaksi kasir
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Catat penjualan pertama Anda di kasir agar stok &amp; laporan terhitung otomatis.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('kasir')}
+                      className="min-h-[44px] px-5 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold rounded-xl transition-colors inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Mulai Transaksi Kasir</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {transactions.slice(0, 5).map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono text-xs font-semibold text-slate-900">
+                            #{tx.receiptNumber} · {tx.paymentMethod.toUpperCase()}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate mt-0.5">
+                            {tx.items.map((i) => `${i.quantity}x ${i.name}`).join(', ')}
+                          </p>
+                        </div>
+                        <span className="text-sm font-bold text-[#0F766E] tabular-nums shrink-0">
+                          {formatRupiah(tx.totalAmount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Low Stock Alert Strip */}
+            {metrics.lowStockCount > 0 && (
+              <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                      <AlertTriangle className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-base font-semibold text-slate-900">
+                        Perlu Restok Segera ({metrics.lowStockCount} Produk)
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Stok tersisa 5 unit atau kurang. Tambah stok lewat Pembelian / Kulakan.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pembelian')}
+                    className="min-h-[38px] px-3.5 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 rounded-xl whitespace-nowrap shrink-0"
+                  >
+                    Catat Kulakan
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {metrics.lowStockProducts.slice(0, 6).map((p) => (
+                    <div
+                      key={p.id}
+                      className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          {p.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500">{p.category}</p>
+                      </div>
+                      <span
+                        className={`text-xs font-bold tabular-nums shrink-0 ${
+                          p.stock <= 0 ? 'text-red-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {p.stock <= 0 ? 'Habis' : `${p.stock} ${p.unit}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            <p className="text-xs text-slate-500">Total Penjualan</p>
-            <p className="font-display text-xl sm:text-2xl font-bold text-teal-800 tabular-nums mt-1 truncate">
-              {formatRupiah(metrics.totalSales)}
-            </p>
-          </div>
-        </section>
+        )}
 
         {/* TAB 1: PRODUK & STOK */}
         {activeTab === 'produk' && (
@@ -505,7 +716,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     placeholder="Cari produk atau SKU..."
-                    className="w-full min-h-[44px] pl-10 pr-3.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                    className="w-full min-h-[44px] pl-10 pr-3.5 text-sm bg-white border border-slate-200/80 shadow-sm rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                   />
                 </div>
 
@@ -530,7 +741,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                         : 'text-slate-600'
                     }`}
                   >
-                    Menipis
+                    Menipis ({metrics.lowStockCount})
                   </button>
                 </div>
               </div>
@@ -541,7 +752,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   setEditingProduct(null);
                   setIsModalOpen(true);
                 }}
-                className="min-h-[46px] px-5 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 transition-colors inline-flex items-center justify-center gap-2 shrink-0"
+                className="min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] shadow-sm transition-colors inline-flex items-center justify-center gap-2 shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>Tambah Produk</span>
@@ -553,19 +764,21 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                 {[1, 2, 3].map((idx) => (
                   <div
                     key={idx}
-                    className="h-44 bg-white border border-slate-200 rounded-2xl animate-pulse"
+                    className="h-44 bg-white border border-slate-200/80 shadow-sm rounded-xl animate-pulse"
                   />
                 ))}
               </div>
             ) : filteredProducts.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center">
-                <Package className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                <h2 className="font-display text-xl font-semibold text-slate-900 mb-1">
+              <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-10 text-center space-y-3">
+                <div className="w-14 h-14 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center mx-auto">
+                  <Package className="w-7 h-7" />
+                </div>
+                <h2 className="font-display text-xl font-semibold text-slate-900">
                   {products.length === 0
                     ? `Belum ada produk di ${profile.storeName}`
                     : 'Produk tidak ditemukan'}
                 </h2>
-                <p className="text-sm text-slate-500 max-w-sm mx-auto mb-5">
+                <p className="text-sm text-slate-500 max-w-sm mx-auto">
                   {products.length === 0
                     ? 'Tambahkan produk pertama Anda untuk mulai mencatat stok barang dan melayani transaksi kasir.'
                     : 'Coba ubah kata kunci pencarian atau filter stok.'}
@@ -577,7 +790,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                       setEditingProduct(null);
                       setIsModalOpen(true);
                     }}
-                    className="min-h-[46px] px-5 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 inline-flex items-center gap-2"
+                    className="min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] inline-flex items-center gap-2 shadow-sm"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Tambah Produk Pertama</span>
@@ -592,7 +805,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   return (
                     <article
                       key={product.id}
-                      className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                      className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 flex flex-col justify-between gap-4"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2 text-xs text-slate-500 mb-1.5">
@@ -605,8 +818,8 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                               isOut
                                 ? 'text-red-700'
                                 : isLow
-                                ? 'text-amber-700'
-                                : 'text-teal-800'
+                                ? 'text-amber-600'
+                                : 'text-[#0F766E]'
                             }`}
                           >
                             {isOut
@@ -678,7 +891,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                               handleAddToPosCart(product);
                               setActiveTab('kasir');
                             }}
-                            className="min-h-[44px] px-3.5 text-xs font-semibold bg-teal-800 text-white rounded-xl hover:bg-teal-900 disabled:bg-slate-200 disabled:text-slate-500 transition-colors whitespace-nowrap"
+                            className="min-h-[44px] px-3.5 text-xs font-semibold bg-[#0F766E] text-white rounded-xl hover:bg-[#115E59] disabled:bg-slate-200 disabled:text-slate-500 transition-colors whitespace-nowrap"
                           >
                             + Kasir
                           </button>
@@ -718,7 +931,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
           />
         )}
 
-        {/* TAB 4: LAPORAN KEUANGAN LENGKAP & PENGATURAN TOKO */}
+        {/* TAB 4: LAPORAN KEUANGAN LENGKAP & ANALITIK */}
         {activeTab === 'laporan' && (
           <FinancialReportsView
             profile={profile}
@@ -727,6 +940,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
             purchases={purchases}
             expenses={expenses}
             onUpdateStoreProfile={handleUpdateStoreProfile}
+            onGoToCashier={() => setActiveTab('kasir')}
           />
         )}
       </main>
@@ -740,32 +954,47 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         </div>
       </footer>
 
-      {/* Fixed Mobile Bottom Navigation Bar (64px height, thumb-zone ergonomics) */}
+      {/* Fixed Bottom Navigation Bar for Mobile & Small Tablets (< 1024px) */}
       <nav
         aria-label="Navigasi bawah seluler"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4 print:hidden"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-2px_10px_rgba(15,23,42,0.04)] grid grid-cols-5 print:hidden"
       >
         <button
           type="button"
-          onClick={() => setActiveTab('produk')}
+          onClick={() => setActiveTab('dashboard')}
           className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'produk' ? 'text-teal-800' : 'text-slate-500'
+            activeTab === 'dashboard' ? 'text-[#0F766E]' : 'text-slate-500'
           }`}
         >
-          <Package className="w-5 h-5" />
-          <span className="text-[11px] font-semibold mt-0.5">Produk</span>
+          <LayoutDashboard className="w-5 h-5" />
+          <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">
+            Dashboard
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('kasir')}
           className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'kasir' ? 'text-teal-800' : 'text-slate-500'
+            activeTab === 'kasir' ? 'text-[#0F766E]' : 'text-slate-500'
           }`}
         >
           <Calculator className="w-5 h-5" />
-          <span className="text-[11px] font-semibold mt-0.5">
+          <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">
             Kasir {posCartCount > 0 ? `(${posCartCount})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('produk')}
+          className={`flex flex-col items-center justify-center min-h-[44px] ${
+            activeTab === 'produk' ? 'text-[#0F766E]' : 'text-slate-500'
+          }`}
+        >
+          <Package className="w-5 h-5" />
+          <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">
+            Produk
           </span>
         </button>
 
@@ -773,22 +1002,26 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
           type="button"
           onClick={() => setActiveTab('pembelian')}
           className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'pembelian' ? 'text-teal-800' : 'text-slate-500'
+            activeTab === 'pembelian' ? 'text-[#0F766E]' : 'text-slate-500'
           }`}
         >
           <PackagePlus className="w-5 h-5" />
-          <span className="text-[11px] font-semibold mt-0.5">Pembelian</span>
+          <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">
+            Kulakan
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('laporan')}
           className={`flex flex-col items-center justify-center min-h-[44px] ${
-            activeTab === 'laporan' ? 'text-teal-800' : 'text-slate-500'
+            activeTab === 'laporan' ? 'text-[#0F766E]' : 'text-slate-500'
           }`}
         >
           <BarChart3 className="w-5 h-5" />
-          <span className="text-[11px] font-semibold mt-0.5">Laporan</span>
+          <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">
+            Laporan
+          </span>
         </button>
       </nav>
 

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BadgeDollarSign,
   Download,
   FileSpreadsheet,
   PackageCheck,
+  Plus,
   Printer,
+  ShoppingCart,
   Store,
   TrendingUp,
   Wallet,
@@ -18,6 +21,7 @@ import type {
   StorePurchase,
 } from '../types';
 import { expenseCategoryLabel } from './PurchasesView';
+import { SalesTrendChart } from './SalesTrendChart';
 
 interface FinancialReportsViewProps {
   profile: StoreProfile;
@@ -26,6 +30,7 @@ interface FinancialReportsViewProps {
   purchases: StorePurchase[];
   expenses: StoreExpense[];
   onUpdateStoreProfile: (newStoreName: string) => Promise<void>;
+  onGoToCashier: () => void;
 }
 
 type PeriodPreset = 'today' | '7d' | 'month' | 'all' | 'custom';
@@ -63,6 +68,7 @@ export function FinancialReportsView({
   purchases,
   expenses,
   onUpdateStoreProfile,
+  onGoToCashier,
 }: FinancialReportsViewProps) {
   const [period, setPeriod] = useState<PeriodPreset>('month');
   const [customStart, setCustomStart] = useState(() => {
@@ -409,11 +415,11 @@ export function FinancialReportsView({
   return (
     <div className="space-y-6">
       {/* Period Filter & Export Header */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+      <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-slate-900">
-              Laporan Keuangan Otomatis
+              Laporan &amp; Analitik Keuangan
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Periode aktif: {dateBounds.label} · {filteredTx.length} penjualan ·{' '}
@@ -425,7 +431,7 @@ export function FinancialReportsView({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="min-h-[42px] px-4 text-xs font-semibold text-teal-900 bg-teal-50 border border-teal-200 rounded-xl hover:bg-teal-100 inline-flex items-center gap-2"
+              className="min-h-[42px] px-4 text-xs font-semibold text-[#0F766E] bg-teal-50 border border-teal-200/80 rounded-xl hover:bg-teal-100 transition-colors inline-flex items-center gap-2"
             >
               <Download className="w-4 h-4" />
               <span>Unduh CSV</span>
@@ -433,7 +439,7 @@ export function FinancialReportsView({
             <button
               type="button"
               onClick={() => window.print()}
-              className="min-h-[42px] px-4 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 inline-flex items-center gap-2"
+              className="min-h-[42px] px-4 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors inline-flex items-center gap-2"
             >
               <Printer className="w-4 h-4" />
               <span>Cetak</span>
@@ -459,7 +465,7 @@ export function FinancialReportsView({
                 onClick={() => setPeriod(opt.id)}
                 className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-xl border transition-colors ${
                   period === opt.id
-                    ? 'bg-teal-800 text-white border-teal-800'
+                    ? 'bg-[#0F766E] text-white border-[#0F766E]'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -490,41 +496,77 @@ export function FinancialReportsView({
         </div>
       </section>
 
-      {/* Top Financial KPI Summary */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <p className="text-xs text-slate-500">Omzet Penjualan</p>
-          <p className="font-display text-lg sm:text-2xl font-bold text-slate-900 tabular-nums mt-1 truncate">
-            {formatRupiah(incomeStatement.revenue)}
-          </p>
+      {/* Top Financial KPI Summary with Circular Icons */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-full bg-emerald-50 text-[#0F766E] flex items-center justify-center shrink-0">
+            <Wallet className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">Omzet Penjualan</p>
+            <p className="font-display text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-0.5 truncate">
+              {formatRupiah(incomeStatement.revenue)}
+            </p>
+          </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <p className="text-xs text-slate-500">HPP Otomatis (COGS)</p>
-          <p className="font-display text-lg sm:text-2xl font-bold text-slate-900 tabular-nums mt-1 truncate">
-            {formatRupiah(incomeStatement.totalCogs)}
-          </p>
+
+        <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+            <PackageCheck className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">HPP Otomatis (COGS)</p>
+            <p className="font-display text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-0.5 truncate">
+              {formatRupiah(incomeStatement.totalCogs)}
+            </p>
+          </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <p className="text-xs text-slate-500">
-            Laba Kotor ({incomeStatement.grossMarginPct.toFixed(1)}%)
-          </p>
-          <p className="font-display text-lg sm:text-2xl font-bold text-teal-800 tabular-nums mt-1 truncate">
-            {formatRupiah(incomeStatement.grossProfit)}
-          </p>
+
+        <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center shrink-0">
+            <TrendingUp className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">
+              Laba Kotor ({incomeStatement.grossMarginPct.toFixed(1)}%)
+            </p>
+            <p className="font-display text-xl sm:text-2xl font-bold text-[#0F766E] tabular-nums mt-0.5 truncate">
+              {formatRupiah(incomeStatement.grossProfit)}
+            </p>
+          </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-          <p className="text-xs text-slate-500">
-            Laba Bersih ({incomeStatement.netMarginPct.toFixed(1)}%)
-          </p>
-          <p
-            className={`font-display text-lg sm:text-2xl font-bold tabular-nums mt-1 truncate ${
-              incomeStatement.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
+
+        <div className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div
+            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
+              incomeStatement.netProfit >= 0
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-rose-50 text-rose-600'
             }`}
           >
-            {formatRupiah(incomeStatement.netProfit)}
-          </p>
+            <BadgeDollarSign className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">
+              Laba Bersih ({incomeStatement.netMarginPct.toFixed(1)}%)
+            </p>
+            <p
+              className={`font-display text-xl sm:text-2xl font-bold tabular-nums mt-0.5 truncate ${
+                incomeStatement.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
+              }`}
+            >
+              {formatRupiah(incomeStatement.netProfit)}
+            </p>
+          </div>
         </div>
       </section>
+
+      {/* 7-Day Sales Trend Bar Chart (Recharts) */}
+      <SalesTrendChart
+        transactions={transactions}
+        products={products}
+        onStartTransaction={onGoToCashier}
+      />
 
       {/* Report Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl w-fit max-w-full overflow-x-auto print:hidden">
@@ -580,7 +622,7 @@ export function FinancialReportsView({
 
       {/* REPORT 1: LABA RUGI (INCOME STATEMENT) */}
       {reportTab === 'laba_rugi' && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+        <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-5">
           <div>
             <h3 className="font-display text-lg font-semibold text-slate-900">
               Laporan Laba Rugi
@@ -672,14 +714,14 @@ export function FinancialReportsView({
       {/* REPORT 2: ARUS KAS (CASH FLOW) */}
       {reportTab === 'arus_kas' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          <section className="lg:col-span-7 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
             <h3 className="font-display text-lg font-semibold text-slate-900">
               Laporan Arus Kas (Cash Flow)
             </h3>
 
             <div className="divide-y divide-slate-100 text-sm">
               <div className="py-3 space-y-2">
-                <div className="flex items-center justify-between font-semibold text-teal-800">
+                <div className="flex items-center justify-between font-semibold text-[#0F766E]">
                   <span>Kas Masuk (Penjualan Lunas)</span>
                   <span className="tabular-nums">{formatRupiah(cashFlow.totalCashIn)}</span>
                 </div>
@@ -735,7 +777,7 @@ export function FinancialReportsView({
             </div>
           </section>
 
-          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          <section className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
             <h3 className="font-display text-lg font-semibold text-slate-900">
               Posisi Pembelian &amp; Utang Tempo
             </h3>
@@ -766,7 +808,7 @@ export function FinancialReportsView({
 
       {/* REPORT 3: VALUASI PERSEDIAAN & HPP */}
       {reportTab === 'valuasi_stok' && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+        <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">
@@ -847,14 +889,27 @@ export function FinancialReportsView({
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Rekap Penjualan per Produk */}
-            <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <section className="lg:col-span-7 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
               <h3 className="font-display text-lg font-semibold text-slate-900">
                 Rekap Penjualan per Produk ({productSalesRecap.length})
               </h3>
               {productSalesRecap.length === 0 ? (
-                <p className="text-sm text-slate-500 py-6 text-center">
-                  Belum ada penjualan pada periode ini.
-                </p>
+                <div className="py-8 px-4 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center mx-auto">
+                    <ShoppingCart className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-medium text-slate-700">
+                    Belum ada penjualan pada periode ini
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onGoToCashier}
+                    className="min-h-[42px] px-4 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Mulai Transaksi Kasir</span>
+                  </button>
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs sm:text-sm">
@@ -882,7 +937,7 @@ export function FinancialReportsView({
                           <td className="py-2.5 px-2 text-right tabular-nums text-slate-600 whitespace-nowrap">
                             {formatRupiah(item.cogs)}
                           </td>
-                          <td className="py-2.5 pl-2 text-right font-semibold text-teal-800 tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 pl-2 text-right font-semibold text-[#0F766E] tabular-nums whitespace-nowrap">
                             {formatRupiah(item.profit)}
                           </td>
                         </tr>
@@ -894,7 +949,7 @@ export function FinancialReportsView({
             </section>
 
             {/* Rekap Pembelian per Pemasok */}
-            <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <section className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
               <h3 className="font-display text-lg font-semibold text-slate-900">
                 Rekap Pembelian per Pemasok ({supplierRecap.length})
               </h3>
@@ -930,14 +985,32 @@ export function FinancialReportsView({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Riwayat Transaksi Kasir */}
-            <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <section className="lg:col-span-7 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
               <h3 className="font-display text-lg font-semibold text-slate-900">
                 Riwayat Transaksi Penjualan ({txWithComputedCogs.length})
               </h3>
               {txWithComputedCogs.length === 0 ? (
-                <p className="text-sm text-slate-500 py-6 text-center">
-                  Belum ada transaksi kasir pada periode ini.
-                </p>
+                <div className="py-8 px-4 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-teal-50 text-[#0F766E] flex items-center justify-center mx-auto">
+                    <ShoppingCart className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Belum ada transaksi kasir tercatat
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Catat penjualan pertama Anda untuk melihat histori dan profit otomatis.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onGoToCashier}
+                    className="min-h-[42px] px-4 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Mulai Transaksi Kasir</span>
+                  </button>
+                </div>
               ) : (
                 <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto pr-1">
                   {txWithComputedCogs.map(({ tx, cogs, grossProfit, dateStr }) => (
@@ -966,9 +1039,9 @@ export function FinancialReportsView({
             </section>
 
             {/* Profil Toko Settings */}
-            <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 print:hidden">
+            <section className="lg:col-span-5 bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4 print:hidden">
               <div className="flex items-center gap-2">
-                <Store className="w-5 h-5 text-teal-800" />
+                <Store className="w-5 h-5 text-[#0F766E]" />
                 <h3 className="font-display text-lg font-semibold text-slate-900">
                   Profil Toko
                 </h3>
@@ -1005,13 +1078,13 @@ export function FinancialReportsView({
                     maxLength={80}
                     value={editStoreName}
                     onChange={(e) => setEditStoreName(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                    className="w-full min-h-[44px] px-3.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={savingStore}
-                  className="min-h-[44px] px-5 bg-teal-800 text-white text-xs font-semibold rounded-xl hover:bg-teal-900 disabled:bg-slate-300"
+                  className="min-h-[44px] px-5 bg-[#0F766E] text-white text-xs font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 transition-colors"
                 >
                   {savingStore ? 'Menyimpan...' : 'Perbarui Nama Toko'}
                 </button>
