@@ -1,0 +1,361 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "Store owner profile linked 1-to-1 with authenticated user UID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID."
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Display name of the UMKM store."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 150,
+          "description": "Owner email address."
+        },
+        "businessCategory": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Optional UMKM business category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "storeName",
+        "ownerEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory and POS item with moving-average cost price (HPP) strictly isolated to owning userId.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID matching auth.uid."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Product name."
+        },
+        "sku": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional product SKU or barcode code."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Product category label."
+        },
+        "price": {
+          "type": "number",
+          "description": "Selling price in IDR."
+        },
+        "costPrice": {
+          "type": "number",
+          "description": "Moving-average cost price (HPP) per unit in IDR."
+        },
+        "stock": {
+          "type": "number",
+          "description": "Current stock quantity."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Stock unit (e.g. pcs, kg, botol, bungkus)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "category",
+        "price",
+        "stock",
+        "unit",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "POS sale transaction with automated COGS (HPP) and gross profit strictly owned by userId.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID matching auth.uid."
+        },
+        "receiptNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Unique receipt code."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded sold line items (1 to 30 items)."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Grand total revenue in IDR."
+        },
+        "totalCogs": {
+          "type": "number",
+          "description": "Automated total COGS (HPP) of items sold in IDR."
+        },
+        "grossProfit": {
+          "type": "number",
+          "description": "Automated gross profit (totalAmount - totalCogs) in IDR."
+        },
+        "cashPaid": {
+          "type": "number",
+          "description": "Amount tendered by customer in IDR."
+        },
+        "changeAmount": {
+          "type": "number",
+          "description": "Change returned in IDR."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["tunai", "qris", "transfer"],
+          "description": "Payment channel used at cashier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "receiptNumber",
+        "items",
+        "totalAmount",
+        "cashPaid",
+        "changeAmount",
+        "paymentMethod",
+        "createdAt"
+      ]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Inventory restock / goods purchase record strictly isolated to userId.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID matching auth.uid."
+        },
+        "purchaseNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Unique purchase invoice code."
+        },
+        "supplierName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Supplier or vendor name."
+        },
+        "purchaseDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "description": "Purchase date in YYYY-MM-DD."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded purchased product items (1 to 30 items)."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Sum of item purchase subtotals in IDR."
+        },
+        "additionalCost": {
+          "type": "number",
+          "description": "Additional shipping/handling fee distributed into HPP."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Grand total purchase cost (subtotal + additionalCost)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["tunai", "transfer", "tempo"],
+          "description": "Purchase payment method."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["lunas", "belum_lunas"],
+          "description": "Settlement status for supplier debt tracking."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 250,
+          "description": "Optional purchase notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "purchaseNumber",
+        "supplierName",
+        "purchaseDate",
+        "items",
+        "subtotal",
+        "additionalCost",
+        "totalAmount",
+        "paymentMethod",
+        "paymentStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational expense record for Profit & Loss and Cash Flow reporting isolated to userId.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID matching auth.uid."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Expense description."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["listrik_air", "sewa", "gaji", "kemasan", "transport", "promosi", "lainnya"],
+          "description": "Operational expense category."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in IDR."
+        },
+        "expenseDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "description": "Expense date in YYYY-MM-DD."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["tunai", "transfer", "qris"],
+          "description": "Cash outflow channel."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "amount",
+        "expenseDate",
+        "paymentMethod",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/Profile"
+      },
+      "description": "Merchant store profiles isolated per user UID."
+    },
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Merchant product catalog, stock, and moving-average costPrice (HPP) isolated by userId."
+    },
+    "/transactions/{transactionId}": {
+      "schema": {
+        "$ref": "#/entities/Transaction"
+      },
+      "description": "Merchant POS sales with automated COGS and gross profit isolated by userId."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": {
+        "$ref": "#/entities/Purchase"
+      },
+      "description": "Goods purchase / restock records isolated by userId."
+    },
+    "/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/Expense"
+      },
+      "description": "Operational expense records isolated by userId."
+    }
+  }
+}

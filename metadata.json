@@ -1,0 +1,8 @@
+{
+  "name": "Sera Patisserie",
+  "description": "Butik kue artisan, pastry, roti sourdough, dan hampers eksklusif dengan pemesanan online dan pembayaran digital.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
