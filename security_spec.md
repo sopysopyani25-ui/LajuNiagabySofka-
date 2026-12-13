@@ -5,7 +5,7 @@
 2. `products/{productId}` validates `itemType` (`finished_product` | `raw_material`), `stockDeductionMode` (`batch_production` | `on_sale`), `recipeCostMode` (`per_unit` | `per_batch`), `recipeYield >= 1`, `recipeExtraCost >= 0`, and bounded `recipeItems` (`<= 30`), preventing shadow fields and negative prices/stocks.
 3. `purchases/{purchaseId}` enforces `totalAmount == subtotal + additionalCost`, bounded `items` (`1..30`), non-negative numeric prices/quantities, and valid `paymentMethod`/`paymentStatus` enums.
 4. Only `paymentStatus` (settling `belum_lunas` -> `lunas`) and `updatedAt` may be updated on an existing `purchases` document by its owner; purchase items and totals remain immutable after stock/HPP update.
-5. `transactions/{transactionId}` validates optional `totalCogs >= 0` and bounded `grossProfit`.
+5. `transactions/{transactionId}` validates optional `subtotalAmount >= 0`, `discountAmount >= 0`, exact `totalAmount == subtotalAmount - discountAmount` when discount fields are provided, optional `totalCogs >= 0`, and bounded `grossProfit`.
 6. `productions/{productionId}` enforces strictly positive `quantityProduced > 0`, bounded `materialsUsed` (`1..30`), non-negative `totalProductionCost` and `unitHpp`, immutable after creation (`update: false, delete: false`), and server `createdAt == request.time`.
 7. `expenses/{expenseId}` enforces strictly non-negative `amount`, allowed category enum, and immutable `userId`/`createdAt`.
 8. `profiles/{userId}` restricts optional `businessMode` strictly to `'retail' | 'culinary_production' | 'hybrid'` and prevents non-owner modifications or arbitrary profile shadow keys.

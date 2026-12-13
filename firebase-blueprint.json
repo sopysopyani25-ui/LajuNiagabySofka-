@@ -177,9 +177,17 @@
           "type": "array",
           "description": "Bounded sold line items (1 to 30 items)."
         },
+        "subtotalAmount": {
+          "type": "number",
+          "description": "Pre-discount subtotal revenue in IDR."
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Discount applied at cashier in IDR."
+        },
         "totalAmount": {
           "type": "number",
-          "description": "Grand total revenue in IDR."
+          "description": "Grand total revenue after discount in IDR."
         },
         "totalCogs": {
           "type": "number",

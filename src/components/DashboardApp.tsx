@@ -59,6 +59,7 @@ import { ProductionModal } from './ProductionModal';
 import { StoreSettingsModal } from './StoreSettingsModal';
 import { getBusinessModeLabel } from './BusinessModeSelector';
 import { PosCashierView } from './PosCashierView';
+import { ReceiptModal } from './ReceiptModal';
 import { PurchasesView } from './PurchasesView';
 import { FinancialReportsView } from './FinancialReportsView';
 import { SalesTrendChart } from './SalesTrendChart';
@@ -117,6 +118,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
 
   // POS Cart state
   const [posCart, setPosCart] = useState<PosCartItem[]>([]);
+  const [viewingReceipt, setViewingReceipt] = useState<PosTransaction | null>(null);
 
   useEffect(() => {
     if (!productionEnabled && itemTypeFilter === 'raw_material') {
@@ -498,7 +500,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-12">
+    <div
+      className={`min-h-screen bg-[#F8FAFC] lg:pb-12 ${
+        activeTab === 'kasir' && posCartCount > 0 ? 'pb-40' : 'pb-24'
+      }`}
+    >
       {/* Compact Sticky Top Header (h-14 = 56px, respects 15% mobile sticky cap) */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/80 print:hidden">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
@@ -553,7 +559,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 space-y-6">
+      <main
+        className={`mx-auto px-4 sm:px-6 pt-5 sm:pt-7 space-y-6 ${
+          activeTab === 'kasir' ? 'max-w-7xl' : 'max-w-6xl'
+        }`}
+      >
         {isOffline && (
           <div
             role="alert"
@@ -756,9 +766,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {transactions.slice(0, 5).map((tx) => (
-                      <div
+                      <button
                         key={tx.id}
-                        className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                        type="button"
+                        onClick={() => setViewingReceipt(tx)}
+                        className="w-full text-left py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3 hover:bg-slate-50/80 rounded-lg px-1.5 -mx-1.5 transition-colors"
                       >
                         <div className="min-w-0">
                           <p className="font-mono text-xs font-semibold text-slate-900">
@@ -771,7 +783,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                         <span className="text-sm font-bold text-[#0F766E] tabular-nums shrink-0">
                           {formatRupiah(tx.totalAmount)}
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -1381,6 +1393,13 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         profile={profile}
         onClose={() => setIsStoreSettingsOpen(false)}
         onSave={handleUpdateStoreProfile}
+      />
+
+      {/* Receipt Reprint / Share Modal from Recent Transactions */}
+      <ReceiptModal
+        receipt={viewingReceipt}
+        storeName={profile.storeName}
+        onNewTransaction={() => setViewingReceipt(null)}
       />
     </div>
   );

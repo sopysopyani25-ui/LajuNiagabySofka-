@@ -70,6 +70,8 @@ export interface PosTransaction {
   userId: string;
   receiptNumber: string;
   items: PosTransactionItem[];
+  subtotalAmount?: number;
+  discountAmount?: number;
   totalAmount: number;
   totalCogs?: number;
   grossProfit?: number;

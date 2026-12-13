@@ -80,13 +80,16 @@ service cloud.firestore {
         'cashPaid', 'changeAmount', 'paymentMethod', 'createdAt'
       ]) &&
       data.keys().hasOnly([
-        'userId', 'receiptNumber', 'items', 'totalAmount',
+        'userId', 'receiptNumber', 'items', 'subtotalAmount', 'discountAmount', 'totalAmount',
         'totalCogs', 'grossProfit', 'cashPaid', 'changeAmount', 'paymentMethod', 'createdAt'
       ]) &&
       isValidId(data.userId) &&
       data.userId == request.auth.uid &&
       data.receiptNumber is string && data.receiptNumber.size() >= 6 && data.receiptNumber.size() <= 32 && data.receiptNumber.matches('^[A-Z0-9\\-]+$') &&
       data.items is list && data.items.size() >= 1 && data.items.size() <= 30 && data.items[0] is map &&
+      (!('subtotalAmount' in data) || (data.subtotalAmount is number && data.subtotalAmount >= 0 && data.subtotalAmount <= 1000000000)) &&
+      (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000000)) &&
+      (!('subtotalAmount' in data && 'discountAmount' in data) || (data.discountAmount <= data.subtotalAmount && data.totalAmount == data.subtotalAmount - data.discountAmount)) &&
       data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000 &&
       (!('totalCogs' in data) || (data.totalCogs is number && data.totalCogs >= 0 && data.totalCogs <= 1000000000)) &&
       (!('grossProfit' in data) || (data.grossProfit is number && data.grossProfit >= -1000000000 && data.grossProfit <= 1000000000)) &&

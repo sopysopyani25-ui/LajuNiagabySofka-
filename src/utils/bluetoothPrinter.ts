@@ -1,0 +1,341 @@
+import type { PosPaymentMethod, PosTransaction } from '../types';
+
+const COMMON_THERMAL_SERVICES = [
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000fee7-0000-1000-8000-00805f9b34fb',
+];
+
+interface MinimalBluetoothCharacteristic {
+  properties: {
+    write: boolean;
+    writeWithoutResponse: boolean;
+  };
+  writeValueWithResponse?: (value: BufferSource) => Promise<void>;
+  writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
+  writeValue?: (value: BufferSource) => Promise<void>;
+}
+
+interface MinimalBluetoothService {
+  getCharacteristics: () => Promise<MinimalBluetoothCharacteristic[]>;
+}
+
+interface MinimalBluetoothServer {
+  connected: boolean;
+  connect: () => Promise<MinimalBluetoothServer>;
+  getPrimaryServices: () => Promise<MinimalBluetoothService[]>;
+}
+
+interface MinimalBluetoothDevice {
+  name?: string;
+  gatt?: MinimalBluetoothServer;
+}
+
+interface NavigatorWithBluetooth extends Navigator {
+  bluetooth?: {
+    requestDevice: (options: {
+      acceptAllDevices?: boolean;
+      optionalServices?: string[];
+    }) => Promise<MinimalBluetoothDevice>;
+  };
+}
+
+let cachedPrinterDevice: MinimalBluetoothDevice | null = null;
+let cachedWriteChar: MinimalBluetoothCharacteristic | null = null;
+
+export function isWebBluetoothSupported(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return Boolean((navigator as NavigatorWithBluetooth).bluetooth);
+}
+
+export function formatAsciiRupiah(amount: number): string {
+  const safe = Math.round(Number(amount) || 0);
+  const absFormatted = new Intl.NumberFormat('id-ID', {
+    maximumFractionDigits: 0,
+  }).format(Math.abs(safe));
+  return `${safe < 0 ? '-' : ''}Rp ${absFormatted}`;
+}
+
+export function formatPaymentMethodLabel(method: PosPaymentMethod): string {
+  if (method === 'qris') return 'QRIS';
+  if (method === 'transfer') return 'Transfer Bank';
+  return 'Tunai';
+}
+
+export function formatReceiptTimestamp(createdAt?: unknown): string {
+  let date = new Date();
+  const ts = createdAt as { toDate?: () => Date } | undefined;
+  if (ts && typeof ts.toDate === 'function') {
+    date = ts.toDate();
+  } else if (createdAt instanceof Date) {
+    date = createdAt;
+  }
+  return date.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function sanitizeAscii(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function padColumns(left: string, right: string, width = 32): string {
+  const l = sanitizeAscii(left);
+  const r = sanitizeAscii(right);
+  if (l.length + r.length + 1 <= width) {
+    return `${l}${' '.repeat(width - l.length - r.length)}${r}`;
+  }
+  const maxLeft = Math.max(4, width - r.length - 1);
+  return `${l.slice(0, maxLeft)} ${r}`;
+}
+
+function wrapCenter(text: string, width = 32): string[] {
+  const clean = sanitizeAscii(text);
+  if (!clean) return [''];
+  const lines: string[] = [];
+  for (let i = 0; i < clean.length; i += width) {
+    lines.push(clean.slice(i, i + width));
+  }
+  return lines;
+}
+
+function buildEscPosPayload(receipt: PosTransaction, storeName: string): Uint8Array {
+  const encoder = new TextEncoder();
+  const bytes: number[] = [];
+
+  const pushRaw = (...vals: number[]) => bytes.push(...vals);
+  const pushLine = (line: string) => {
+    const encoded = encoder.encode(`${line}\n`);
+    bytes.push(...encoded);
+  };
+
+  const subtotal =
+    typeof receipt.subtotalAmount === 'number'
+      ? receipt.subtotalAmount
+      : receipt.items.reduce((sum, item) => sum + item.subtotal, 0);
+  const discount = Math.max(0, receipt.discountAmount ?? 0);
+  const divider = '-'.repeat(32);
+
+  // Initialize printer
+  pushRaw(0x1b, 0x40);
+  // Center align + Bold Store Name
+  pushRaw(0x1b, 0x61, 0x01);
+  pushRaw(0x1b, 0x45, 0x01);
+  for (const line of wrapCenter(storeName || 'Toko LajuNiagabySofka', 32)) {
+    pushLine(line);
+  }
+  pushRaw(0x1b, 0x45, 0x00);
+  pushLine('LajuNiagabySofka POS');
+  pushLine(sanitizeAscii(formatReceiptTimestamp(receipt.createdAt)));
+  pushLine(divider);
+
+  // Left align metadata & items
+  pushRaw(0x1b, 0x61, 0x00);
+  pushLine(padColumns(`No: ${receipt.receiptNumber}`, formatPaymentMethodLabel(receipt.paymentMethod)));
+  pushLine(divider);
+
+  for (const item of receipt.items) {
+    const itemName = sanitizeAscii(item.name);
+    pushLine(itemName.slice(0, 32));
+    const qtyLabel = `${item.quantity} ${sanitizeAscii(item.unit)} x ${formatAsciiRupiah(item.unitPrice)}`;
+    pushLine(padColumns(qtyLabel, formatAsciiRupiah(item.subtotal)));
+  }
+
+  pushLine(divider);
+  pushLine(padColumns('Subtotal', formatAsciiRupiah(subtotal)));
+  if (discount > 0) {
+    pushLine(padColumns('Diskon', `-${formatAsciiRupiah(discount)}`));
+  }
+
+  pushRaw(0x1b, 0x45, 0x01);
+  pushLine(padColumns('TOTAL', formatAsciiRupiah(receipt.totalAmount)));
+  pushRaw(0x1b, 0x45, 0x00);
+
+  pushLine(padColumns(`Bayar (${formatPaymentMethodLabel(receipt.paymentMethod)})`, formatAsciiRupiah(receipt.cashPaid)));
+  pushLine(padColumns('Kembalian', formatAsciiRupiah(receipt.changeAmount)));
+  pushLine(divider);
+
+  // Center footer
+  pushRaw(0x1b, 0x61, 0x01);
+  pushLine('Terima kasih telah berbelanja!');
+  pushLine('Simpan struk sebagai bukti sah');
+  pushRaw(0x0a, 0x0a, 0x0a, 0x0a);
+
+  return new Uint8Array(bytes);
+}
+
+async function resolveWritableCharacteristic(): Promise<{
+  deviceName: string;
+  characteristic: MinimalBluetoothCharacteristic;
+}> {
+  if (cachedPrinterDevice?.gatt?.connected && cachedWriteChar) {
+    return {
+      deviceName: cachedPrinterDevice.name || 'Printer Thermal 58mm',
+      characteristic: cachedWriteChar,
+    };
+  }
+
+  const nav = navigator as NavigatorWithBluetooth;
+  if (!nav.bluetooth) {
+    throw new Error(
+      'Browser atau perangkat ini tidak mendukung Web Bluetooth. Gunakan Google Chrome di Android/Desktop melalui HTTPS atau buka aplikasi di tab baru.'
+    );
+  }
+
+  let device: MinimalBluetoothDevice;
+  try {
+    device = await nav.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: COMMON_THERMAL_SERVICES,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('cancel')) {
+      throw new Error('Pemilihan printer Bluetooth dibatalkan.');
+    }
+    if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('disallowed')) {
+      throw new Error(
+        'Akses Bluetooth dibatasi pada mode pratinjau/iframe. Buka tautan aplikasi langsung di tab baru Google Chrome untuk mencetak ke printer 58mm.'
+      );
+    }
+    throw new Error(`Gagal memilih printer Bluetooth: ${msg}`);
+  }
+
+  if (!device.gatt) {
+    throw new Error('Perangkat Bluetooth yang dipilih tidak mendukung koneksi GATT printer.');
+  }
+
+  const server = await device.gatt.connect();
+  const services = await server.getPrimaryServices();
+
+  let foundChar: MinimalBluetoothCharacteristic | null = null;
+  for (const service of services) {
+    try {
+      const chars = await service.getCharacteristics();
+      const writable = chars.find(
+        (c) => c.properties.writeWithoutResponse || c.properties.write
+      );
+      if (writable) {
+        foundChar = writable;
+        break;
+      }
+    } catch {
+      // Skip unreadable service characteristics
+    }
+  }
+
+  if (!foundChar) {
+    throw new Error(
+      'Karakteristik cetak tidak ditemukan pada printer ini. Pastikan printer thermal 58mm mendukung mode BLE/GATT.'
+    );
+  }
+
+  cachedPrinterDevice = device;
+  cachedWriteChar = foundChar;
+
+  return {
+    deviceName: device.name || 'Printer Thermal 58mm',
+    characteristic: foundChar,
+  };
+}
+
+export async function printReceiptViaBluetooth(
+  receipt: PosTransaction,
+  storeName: string
+): Promise<{ printerName: string }> {
+  const { deviceName, characteristic } = await resolveWritableCharacteristic();
+  const payload = buildEscPosPayload(receipt, storeName);
+  const chunkSize = 20;
+
+  try {
+    for (let offset = 0; offset < payload.length; offset += chunkSize) {
+      const chunk = payload.slice(offset, offset + chunkSize);
+      if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
+        await characteristic.writeValueWithoutResponse(chunk);
+      } else if (characteristic.writeValueWithResponse) {
+        await characteristic.writeValueWithResponse(chunk);
+      } else if (characteristic.writeValue) {
+        await characteristic.writeValue(chunk);
+      } else {
+        throw new Error('Printer tidak mendukung penulisan data BLE.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 18));
+    }
+    return { printerName: deviceName };
+  } catch (err) {
+    cachedWriteChar = null;
+    cachedPrinterDevice = null;
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Gagal mengirim data ke printer (${deviceName}): ${msg}`);
+  }
+}
+
+export function buildWhatsAppReceiptText(
+  receipt: PosTransaction,
+  storeName: string
+): string {
+  const subtotal =
+    typeof receipt.subtotalAmount === 'number'
+      ? receipt.subtotalAmount
+      : receipt.items.reduce((sum, item) => sum + item.subtotal, 0);
+  const discount = Math.max(0, receipt.discountAmount ?? 0);
+
+  const lines: string[] = [
+    `*${storeName}*`,
+    `Struk Pembelian #${receipt.receiptNumber}`,
+    `Tanggal: ${formatReceiptTimestamp(receipt.createdAt)}`,
+    `Metode: ${formatPaymentMethodLabel(receipt.paymentMethod)}`,
+    '--------------------------------',
+  ];
+
+  for (const item of receipt.items) {
+    lines.push(
+      `${item.name}\n${item.quantity} ${item.unit} x ${formatAsciiRupiah(item.unitPrice)} = ${formatAsciiRupiah(item.subtotal)}`
+    );
+  }
+
+  lines.push('--------------------------------');
+  lines.push(`Subtotal : ${formatAsciiRupiah(subtotal)}`);
+  if (discount > 0) {
+    lines.push(`Diskon   : -${formatAsciiRupiah(discount)}`);
+  }
+  lines.push(`*TOTAL   : ${formatAsciiRupiah(receipt.totalAmount)}*`);
+  lines.push(
+    `Bayar    : ${formatAsciiRupiah(receipt.cashPaid)} (${formatPaymentMethodLabel(receipt.paymentMethod)})`
+  );
+  lines.push(`Kembali  : ${formatAsciiRupiah(receipt.changeAmount)}`);
+  lines.push('--------------------------------');
+  lines.push('Terima kasih telah berbelanja!');
+
+  return lines.join('\n');
+}
+
+export function buildWhatsAppReceiptUrl(
+  receipt: PosTransaction,
+  storeName: string,
+  phoneNumber?: string
+): string {
+  const text = buildWhatsAppReceiptText(receipt, storeName);
+  const cleanDigits = (phoneNumber ?? '').replace(/\D/g, '');
+  let formattedPhone = '';
+  if (cleanDigits.startsWith('0')) {
+    formattedPhone = `62${cleanDigits.slice(1)}`;
+  } else if (cleanDigits) {
+    formattedPhone = cleanDigits;
+  }
+  const base = formattedPhone ? `https://wa.me/${formattedPhone}` : 'https://wa.me/';
+  return `${base}?text=${encodeURIComponent(text)}`;
+}
