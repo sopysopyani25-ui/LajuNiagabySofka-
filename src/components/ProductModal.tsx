@@ -1,83 +1,225 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ChefHat,
+  Layers,
+  Package,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { formatRupiah } from '../firebase';
-import type { StoreProduct } from '../types';
+import type {
+  ProductItemType,
+  RecipeCostMode,
+  RecipeIngredient,
+  StockDeductionMode,
+  StoreProduct,
+} from '../types';
+import {
+  computeRecipeBreakdown,
+  formatUnitCostRupiah,
+  isRawMaterial,
+  roundUnitCost,
+} from '../utils/recipeMath';
+
+export interface ProductSavePayload {
+  name: string;
+  sku: string;
+  category: string;
+  price: number;
+  costPrice: number;
+  stock: number;
+  unit: string;
+  itemType: ProductItemType;
+  useRecipe: boolean;
+  recipeYield: number;
+  recipeCostMode: RecipeCostMode;
+  recipeExtraCost: number;
+  recipeItems: RecipeIngredient[];
+  stockDeductionMode: StockDeductionMode;
+}
 
 interface ProductModalProps {
   isOpen: boolean;
   product: StoreProduct | null;
+  allProducts: StoreProduct[];
+  defaultItemType?: ProductItemType;
   onClose: () => void;
-  onSave: (payload: {
-    name: string;
-    sku: string;
-    category: string;
-    price: number;
-    costPrice: number;
-    stock: number;
-    unit: string;
-  }) => Promise<void>;
+  onSave: (payload: ProductSavePayload) => Promise<void>;
   onDelete?: (productId: string) => Promise<void>;
 }
 
-const DEFAULT_CATEGORIES = [
+const FINISHED_CATEGORIES = [
   'Makanan & Minuman',
+  'Kue & Roti',
+  'Kopi & Minuman Kekinian',
   'Sembako',
   'Kebutuhan Harian',
-  'Kue & Roti',
   'Fashion',
   'Lainnya',
 ];
 
-const UNIT_SUGGESTIONS = ['pcs', 'pack', 'kg', 'botol', 'bungkus', 'box', 'porsi'];
+const RAW_MATERIAL_CATEGORIES = [
+  'Bahan Makanan & Minuman',
+  'Gula, Kopi & Susu',
+  'Tepung & Bahan Kue',
+  'Kemasan & Gelas',
+  'Bumbu & Pelengkap',
+  'Lainnya',
+];
+
+const FINISHED_UNITS = ['pcs', 'porsi', 'cup', 'botol', 'box', 'pack', 'bungkus', 'kg'];
+const RAW_UNITS = ['gram', 'ml', 'pcs', 'butir', 'lembar', 'sachet', 'kg', 'liter'];
 
 export function ProductModal({
   isOpen,
   product,
+  allProducts,
+  defaultItemType = 'finished_product',
   onClose,
   onSave,
   onDelete,
 }: ProductModalProps) {
+  const [itemType, setItemType] = useState<ProductItemType>('finished_product');
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
-  const [category, setCategory] = useState(DEFAULT_CATEGORIES[0]);
+  const [category, setCategory] = useState(FINISHED_CATEGORIES[0]);
   const [price, setPrice] = useState('');
   const [costPrice, setCostPrice] = useState('');
   const [stock, setStock] = useState('');
   const [unit, setUnit] = useState('pcs');
+
+  // Recipe & Production states
+  const [useRecipe, setUseRecipe] = useState(false);
+  const [stockDeductionMode, setStockDeductionMode] =
+    useState<StockDeductionMode>('batch_production');
+  const [recipeYield, setRecipeYield] = useState('1');
+  const [recipeCostMode, setRecipeCostMode] = useState<RecipeCostMode>('per_unit');
+  const [recipeExtraCost, setRecipeExtraCost] = useState('0');
+  const [recipeItems, setRecipeItems] = useState<RecipeIngredient[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const rawMaterials = useMemo(
+    () => allProducts.filter((p) => isRawMaterial(p) && p.id !== product?.id),
+    [allProducts, product?.id]
+  );
+
+  const productMap = useMemo(
+    () => new Map(allProducts.map((p) => [p.id, p])),
+    [allProducts]
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
     setConfirmingDelete(false);
     if (product) {
+      const type: ProductItemType = product.itemType ?? 'finished_product';
+      setItemType(type);
       setName(product.name);
       setSku(product.sku || '');
-      setCategory(product.category || DEFAULT_CATEGORIES[0]);
+      setCategory(
+        product.category ||
+          (type === 'raw_material' ? RAW_MATERIAL_CATEGORIES[0] : FINISHED_CATEGORIES[0])
+      );
       setPrice(String(product.price));
       setCostPrice(String(product.costPrice ?? 0));
       setStock(String(product.stock));
-      setUnit(product.unit || 'pcs');
+      setUnit(product.unit || (type === 'raw_material' ? 'gram' : 'pcs'));
+      setUseRecipe(Boolean(product.useRecipe));
+      setStockDeductionMode(product.stockDeductionMode ?? 'batch_production');
+      setRecipeYield(String(product.recipeYield ?? 1));
+      setRecipeCostMode(product.recipeCostMode ?? 'per_unit');
+      setRecipeExtraCost(String(product.recipeExtraCost ?? 0));
+      setRecipeItems(product.recipeItems ? [...product.recipeItems] : []);
     } else {
+      setItemType(defaultItemType);
       setName('');
       setSku('');
-      setCategory(DEFAULT_CATEGORIES[0]);
+      setCategory(
+        defaultItemType === 'raw_material'
+          ? RAW_MATERIAL_CATEGORIES[0]
+          : FINISHED_CATEGORIES[0]
+      );
       setPrice('');
       setCostPrice('');
-      setStock('10');
-      setUnit('pcs');
+      setStock(defaultItemType === 'raw_material' ? '0' : '10');
+      setUnit(defaultItemType === 'raw_material' ? 'gram' : 'pcs');
+      setUseRecipe(false);
+      setStockDeductionMode('batch_production');
+      setRecipeYield('1');
+      setRecipeCostMode('per_unit');
+      setRecipeExtraCost('0');
+      setRecipeItems([]);
     }
-  }, [isOpen, product]);
+  }, [isOpen, product, defaultItemType]);
+
+  const recipeBreakdown = useMemo(
+    () =>
+      computeRecipeBreakdown(
+        recipeItems,
+        Number(recipeYield) || 1,
+        Number(recipeExtraCost) || 0,
+        recipeCostMode,
+        productMap
+      ),
+    [recipeItems, recipeYield, recipeExtraCost, recipeCostMode, productMap]
+  );
 
   if (!isOpen) return null;
 
+  const handleSwitchType = (nextType: ProductItemType) => {
+    setItemType(nextType);
+    if (!product) {
+      if (nextType === 'raw_material') {
+        setCategory(RAW_MATERIAL_CATEGORIES[0]);
+        setUnit('gram');
+        setUseRecipe(false);
+        setStock('0');
+      } else {
+        setCategory(FINISHED_CATEGORIES[0]);
+        setUnit('pcs');
+        setStock('10');
+      }
+    }
+  };
+
+  const handleAddRecipeIngredient = () => {
+    if (rawMaterials.length === 0) return;
+    const nextMat =
+      rawMaterials.find((m) => !recipeItems.some((r) => r.materialId === m.id)) ??
+      rawMaterials[0];
+    setRecipeItems((prev) => [
+      ...prev,
+      {
+        materialId: nextMat.id,
+        materialName: nextMat.name,
+        unit: nextMat.unit,
+        quantity: 10,
+      },
+    ]);
+  };
+
+  const handleUpdateIngredient = (idx: number, patch: Partial<RecipeIngredient>) => {
+    setRecipeItems((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  };
+
+  const handleRemoveIngredient = (idx: number) => {
+    setRecipeItems((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const effectiveCost =
+    itemType === 'finished_product' && useRecipe
+      ? recipeBreakdown.unitHpp
+      : roundUnitCost(Number(costPrice) || 0);
+
   const numericPrice = Number(price) || 0;
-  const numericCost = Number(costPrice) || 0;
-  const unitMargin = numericPrice - numericCost;
+  const unitMargin = numericPrice - effectiveCost;
   const marginPct = numericPrice > 0 ? Math.round((unitMargin / numericPrice) * 100) : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -88,15 +230,26 @@ export function ProductModal({
     const cleanSku = sku.trim();
     const cleanCategory = category.trim();
     const cleanUnit = unit.trim();
-    const parsedPrice = Number(price);
-    const parsedCost = costPrice.trim() === '' ? 0 : Number(costPrice);
-    const parsedStock = Number(stock);
+    const parsedPrice = itemType === 'raw_material' ? 0 : Number(price);
+    const parsedCost =
+      itemType === 'finished_product' && useRecipe
+        ? recipeBreakdown.unitHpp
+        : costPrice.trim() === ''
+        ? 0
+        : Number(costPrice);
+    const parsedStock =
+      itemType === 'finished_product' && useRecipe && stockDeductionMode === 'on_sale'
+        ? Math.max(0, Number(stock) || 0)
+        : Number(stock);
 
     if (cleanName.length < 1 || cleanName.length > 100) {
-      setErrorMsg('Nama produk wajib diisi (maksimal 100 karakter).');
+      setErrorMsg('Nama item wajib diisi (maksimal 100 karakter).');
       return;
     }
-    if (!Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 1000000000) {
+    if (
+      itemType === 'finished_product' &&
+      (!Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 1000000000)
+    ) {
       setErrorMsg('Harga jual harus berupa angka valid (0 – 1.000.000.000).');
       return;
     }
@@ -104,13 +257,35 @@ export function ProductModal({
       setErrorMsg('Harga modal / HPP harus berupa angka valid minimal 0.');
       return;
     }
-    if (!Number.isFinite(parsedStock) || parsedStock < 0 || parsedStock > 1000000) {
-      setErrorMsg('Stok produk harus berupa angka valid minimal 0.');
+    if (!Number.isFinite(parsedStock) || parsedStock < 0 || parsedStock > 10000000) {
+      setErrorMsg('Stok harus berupa angka valid minimal 0.');
       return;
     }
     if (cleanUnit.length < 1 || cleanUnit.length > 20) {
-      setErrorMsg('Satuan wajib diisi (contoh: pcs, kg, botol).');
+      setErrorMsg('Satuan wajib diisi.');
       return;
+    }
+
+    const parsedYield = Math.max(1, Math.round(Number(recipeYield) || 1));
+    const parsedExtra = Math.max(0, Math.round(Number(recipeExtraCost) || 0));
+
+    if (itemType === 'finished_product' && useRecipe) {
+      if (recipeItems.length === 0) {
+        setErrorMsg('Tambahkan minimal 1 bahan baku pada resep.');
+        return;
+      }
+      if (recipeItems.length > 30) {
+        setErrorMsg('Maksimal 30 bahan baku per resep.');
+        return;
+      }
+      for (const ing of recipeItems) {
+        if (!ing.materialId || !Number.isFinite(ing.quantity) || ing.quantity <= 0) {
+          setErrorMsg(
+            `Takaran pemakaian untuk "${ing.materialName || 'bahan baku'}" harus lebih dari 0.`
+          );
+          return;
+        }
+      }
     }
 
     setSaving(true);
@@ -120,13 +295,37 @@ export function ProductModal({
         sku: cleanSku.slice(0, 40),
         category: cleanCategory.slice(0, 50),
         price: Math.round(parsedPrice),
-        costPrice: Math.round(parsedCost),
-        stock: Math.round(parsedStock),
+        costPrice:
+          itemType === 'raw_material'
+            ? roundUnitCost(parsedCost)
+            : Math.round(parsedCost),
+        stock: Math.round(parsedStock * 1000) / 1000,
         unit: cleanUnit,
+        itemType,
+        useRecipe: itemType === 'finished_product' ? useRecipe : false,
+        recipeYield: parsedYield,
+        recipeCostMode,
+        recipeExtraCost: parsedExtra,
+        recipeItems:
+          itemType === 'finished_product' && useRecipe
+            ? recipeItems.map((r) => {
+                const liveMat = productMap.get(r.materialId);
+                return {
+                  materialId: r.materialId,
+                  materialName: liveMat?.name ?? r.materialName,
+                  unit: liveMat?.unit ?? r.unit,
+                  quantity: Math.round(r.quantity * 1000) / 1000,
+                };
+              })
+            : [],
+        stockDeductionMode:
+          itemType === 'finished_product' && useRecipe
+            ? stockDeductionMode
+            : 'batch_production',
       });
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan produk.');
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan item.');
     } finally {
       setSaving(false);
     }
@@ -140,11 +339,15 @@ export function ProductModal({
       await onDelete(product.id);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus produk.');
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus item.');
     } finally {
       setDeleting(false);
     }
   };
+
+  const categories =
+    itemType === 'raw_material' ? RAW_MATERIAL_CATEGORIES : FINISHED_CATEGORIES;
+  const unitOptions = itemType === 'raw_material' ? RAW_UNITS : FINISHED_UNITS;
 
   return (
     <div
@@ -153,15 +356,21 @@ export function ProductModal({
       aria-modal="true"
       aria-labelledby="product-modal-title"
     >
-      <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="bg-white w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col shadow-xl">
         <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto mt-3" />
 
         <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <h2
             id="product-modal-title"
-            className="font-display text-xl font-semibold text-slate-900"
+            className="font-display text-lg sm:text-xl font-semibold text-slate-900"
           >
-            {product ? 'Ubah Produk & HPP' : 'Tambah Produk Baru'}
+            {product
+              ? itemType === 'raw_material'
+                ? 'Ubah Bahan Baku'
+                : 'Ubah Produk & Resep HPP'
+              : itemType === 'raw_material'
+              ? 'Tambah Bahan Baku Baru'
+              : 'Tambah Produk Siap Jual'}
           </h2>
           <button
             type="button"
@@ -184,12 +393,43 @@ export function ProductModal({
             </div>
           )}
 
+          {/* Segmented Item Type Selector */}
+          <div>
+            <p className="text-xs font-semibold text-slate-700 mb-1.5">Jenis Item</p>
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => handleSwitchType('finished_product')}
+                className={`min-h-[42px] px-3 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors ${
+                  itemType === 'finished_product'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Package className="w-4 h-4" />
+                <span>Produk Siap Jual</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchType('raw_material')}
+                className={`min-h-[42px] px-3 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors ${
+                  itemType === 'raw_material'
+                    ? 'bg-white text-[#0F766E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="w-4 h-4" />
+                <span>Bahan Baku</span>
+              </button>
+            </div>
+          </div>
+
           <div>
             <label
               htmlFor="prod-name"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              Nama Produk
+              {itemType === 'raw_material' ? 'Nama Bahan Baku' : 'Nama Produk'}
             </label>
             <input
               id="prod-name"
@@ -198,8 +438,12 @@ export function ProductModal({
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: Kopi Susu Gula Aren 250ml"
-              className="w-full min-h-[46px] px-3.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+              placeholder={
+                itemType === 'raw_material'
+                  ? 'Contoh: Gula Pasir / Biji Kopi Arabica / Cup 16oz'
+                  : 'Contoh: Es Kopi Susu Gula Aren / Brownies Panggang'
+              }
+              className="w-full min-h-[44px] px-3.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
             />
           </div>
 
@@ -213,11 +457,11 @@ export function ProductModal({
               </label>
               <select
                 id="prod-category"
-                value={category}
+                value={categories.includes(category) ? category : categories[0]}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full min-h-[46px] px-3.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                className="w-full min-h-[44px] px-3.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
               >
-                {DEFAULT_CATEGORIES.map((cat) => (
+                {categories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -230,7 +474,7 @@ export function ProductModal({
                 htmlFor="prod-sku"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Kode SKU / Barcode (Opsional)
+                Kode SKU / Referensi (Opsional)
               </label>
               <input
                 id="prod-sku"
@@ -238,109 +482,386 @@ export function ProductModal({
                 maxLength={40}
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
-                placeholder="Contoh: KPI-001"
-                className="w-full min-h-[46px] px-3.5 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                placeholder={itemType === 'raw_material' ? 'Contoh: BHN-GULA' : 'Contoh: KPI-001'}
+                className="w-full min-h-[44px] px-3.5 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
               />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="prod-cost"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                Harga Modal / HPP Rata-rata (Rp)
-              </label>
-              <input
-                id="prod-cost"
-                type="number"
-                min={0}
-                max={1000000000}
-                inputMode="numeric"
-                value={costPrice}
-                onChange={(e) => setCostPrice(e.target.value)}
-                placeholder="12000"
-                className="w-full min-h-[46px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Terhitung ulang otomatis saat catat pembelian barang.
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="prod-price"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                Harga Jual (Rp)
-              </label>
-              <input
-                id="prod-price"
-                type="number"
-                required
-                min={0}
-                max={1000000000}
-                inputMode="numeric"
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="18000"
-                className="w-full min-h-[46px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-              />
-              {numericPrice > 0 && (
-                <p
-                  className={`text-[11px] font-medium mt-1 tabular-nums ${
-                    unitMargin >= 0 ? 'text-teal-800' : 'text-red-700'
-                  }`}
-                >
-                  Estimasi Margin: {formatRupiah(unitMargin)} ({marginPct}%)
-                </p>
-              )}
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label
-                htmlFor="prod-stock"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                Stok Saat Ini
-              </label>
-              <input
-                id="prod-stock"
-                type="number"
-                required
-                min={0}
-                max={1000000}
-                inputMode="numeric"
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
-                className="w-full min-h-[46px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-              />
-            </div>
-
-            <div>
-              <label
                 htmlFor="prod-unit"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Satuan
+                {itemType === 'raw_material' ? 'Satuan Terkecil (Pakai Resep)' : 'Satuan Jual'}
               </label>
               <select
                 id="prod-unit"
-                value={unit}
+                value={unitOptions.includes(unit) ? unit : unitOptions[0]}
                 onChange={(e) => setUnit(e.target.value)}
-                className="w-full min-h-[46px] px-3 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
+                className="w-full min-h-[44px] px-3 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
               >
-                {UNIT_SUGGESTIONS.map((u) => (
+                {unitOptions.map((u) => (
                   <option key={u} value={u}>
                     {u}
                   </option>
                 ))}
               </select>
             </div>
+
+            <div>
+              <label
+                htmlFor="prod-stock"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                {itemType === 'raw_material'
+                  ? `Stok Bahan (${unit})`
+                  : useRecipe && stockDeductionMode === 'on_sale'
+                  ? 'Stok Jadi (Auto Bahan Baku)'
+                  : `Stok Siap Jual (${unit})`}
+              </label>
+              <input
+                id="prod-stock"
+                type="number"
+                required
+                min={0}
+                max={10000000}
+                step="any"
+                disabled={itemType === 'finished_product' && useRecipe && stockDeductionMode === 'on_sale'}
+                value={stock}
+                onChange={(e) => setStock(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] disabled:bg-slate-100 disabled:text-slate-500"
+              />
+            </div>
           </div>
+
+          {/* FINISHED PRODUCT: RECIPE TOGGLE & CALCULATOR */}
+          {itemType === 'finished_product' && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-4">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useRecipe}
+                  onChange={(e) => setUseRecipe(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#0F766E] rounded"
+                />
+                <div className="flex-1">
+                  <span className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                    <ChefHat className="w-4 h-4 text-[#0F766E]" />
+                    <span>Buat dari Bahan Baku (Resep &amp; HPP Otomatis)</span>
+                  </span>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Hitung HPP modal otomatis dari takaran bahan baku + biaya operasional/kemasan.
+                  </p>
+                </div>
+              </label>
+
+              {useRecipe && (
+                <div className="space-y-4 pt-2 border-t border-slate-200">
+                  {/* Stock Deduction Mode */}
+                  <div>
+                    <p className="text-xs font-semibold text-slate-700 mb-2">
+                      Tipe Pemotongan Stok Produksi
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setStockDeductionMode('batch_production')}
+                        className={`p-3 rounded-xl border text-left transition-colors ${
+                          stockDeductionMode === 'batch_production'
+                            ? 'bg-white border-[#0F766E] ring-1 ring-[#0F766E]'
+                            : 'bg-white/60 border-slate-200 hover:bg-white'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold text-slate-900">
+                          Produksi Batch Lebih Dulu
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Klik &quot;Catat Produksi&quot; untuk menambah stok jadi &amp; memotong bahan baku.
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setStockDeductionMode('on_sale')}
+                        className={`p-3 rounded-xl border text-left transition-colors ${
+                          stockDeductionMode === 'on_sale'
+                            ? 'bg-white border-[#0F766E] ring-1 ring-[#0F766E]'
+                            : 'bg-white/60 border-slate-200 hover:bg-white'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold text-slate-900">
+                          Potong Bahan Baku saat Terjual
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Untuk menu pesan-buat. Bahan baku otomatis berkurang saat transaksi kasir.
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Yield & Extra Cost */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Hasil Jadi per 1 Resep ({unit})
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={recipeYield}
+                        onChange={(e) => setRecipeYield(e.target.value)}
+                        className="w-full min-h-[40px] px-3 text-sm tabular-nums bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Biaya Tenaga / Kemasan (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={recipeExtraCost}
+                        onChange={(e) => setRecipeExtraCost(e.target.value)}
+                        placeholder="1500"
+                        className="w-full min-h-[40px] px-3 text-sm tabular-nums bg-white border border-slate-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Basis Biaya Tambahan
+                      </label>
+                      <select
+                        value={recipeCostMode}
+                        onChange={(e) =>
+                          setRecipeCostMode(e.target.value as RecipeCostMode)
+                        }
+                        className="w-full min-h-[40px] px-3 text-xs bg-white border border-slate-200 rounded-lg"
+                      >
+                        <option value="per_unit">Per 1 {unit}</option>
+                        <option value="per_batch">Per 1 Batch Resep</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Recipe Ingredient Rows */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Komposisi Bahan Baku (untuk {Math.max(1, Number(recipeYield) || 1)} {unit})
+                      </span>
+                      <button
+                        type="button"
+                        disabled={rawMaterials.length === 0}
+                        onClick={handleAddRecipeIngredient}
+                        className="min-h-[36px] px-3 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 rounded-lg inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tambah Bahan</span>
+                      </button>
+                    </div>
+
+                    {rawMaterials.length === 0 ? (
+                      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                        Belum ada data Bahan Baku. Tambahkan Bahan Baku terlebih dahulu (pilih jenis &quot;Bahan Baku&quot; seperti Gula, Kopi, Tepung, Cup).
+                      </p>
+                    ) : recipeItems.length === 0 ? (
+                      <div className="p-4 border border-dashed border-slate-300 rounded-xl text-center">
+                        <button
+                          type="button"
+                          onClick={handleAddRecipeIngredient}
+                          className="min-h-[38px] px-4 text-xs font-semibold bg-[#0F766E] text-white rounded-lg hover:bg-[#115E59]"
+                        >
+                          + Pilih Bahan Baku Pertama
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {recipeItems.map((ing, idx) => {
+                          const mat = productMap.get(ing.materialId);
+                          const matUnitCost = mat?.costPrice ?? 0;
+                          const rowCost = (ing.quantity || 0) * matUnitCost;
+                          return (
+                            <div
+                              key={idx}
+                              className="p-2.5 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center gap-2.5"
+                            >
+                              <select
+                                aria-label="Pilih bahan baku"
+                                value={ing.materialId}
+                                onChange={(e) => {
+                                  const next = rawMaterials.find(
+                                    (m) => m.id === e.target.value
+                                  );
+                                  if (next) {
+                                    handleUpdateIngredient(idx, {
+                                      materialId: next.id,
+                                      materialName: next.name,
+                                      unit: next.unit,
+                                    });
+                                  }
+                                }}
+                                className="flex-1 min-h-[38px] px-2.5 text-xs bg-white border border-slate-200 rounded-lg"
+                              >
+                                {rawMaterials.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name} ({formatUnitCostRupiah(m.costPrice ?? 0)}/{m.unit})
+                                  </option>
+                                ))}
+                              </select>
+
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={0.01}
+                                  step="any"
+                                  required
+                                  value={ing.quantity}
+                                  onChange={(e) =>
+                                    handleUpdateIngredient(idx, {
+                                      quantity: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-24 min-h-[38px] px-2.5 text-xs tabular-nums border border-slate-200 rounded-lg"
+                                />
+                                <span className="text-xs text-slate-500 w-10 truncate">
+                                  {mat?.unit ?? ing.unit}
+                                </span>
+                                <span className="text-xs font-semibold text-slate-800 tabular-nums w-20 text-right">
+                                  {formatRupiah(rowCost)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveIngredient(idx)}
+                                  aria-label="Hapus bahan dari resep"
+                                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-700 hover:bg-red-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Real-time Recipe HPP Calculator Card */}
+                  <div className="p-3.5 rounded-xl bg-teal-50/80 border border-teal-200 space-y-1.5 text-xs">
+                    <div className="flex justify-between text-slate-700">
+                      <span>Modal Bahan Baku / {unit}</span>
+                      <span className="tabular-nums font-medium">
+                        {formatRupiah(recipeBreakdown.materialCostPerUnit)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span>Biaya Tenaga / Kemasan / {unit}</span>
+                      <span className="tabular-nums font-medium">
+                        {formatRupiah(recipeBreakdown.extraCostPerUnit)}
+                      </span>
+                    </div>
+                    <div className="pt-1.5 border-t border-teal-200/80 flex justify-between font-bold text-[#0F766E] text-sm">
+                      <span>Total HPP Otomatis / {unit}</span>
+                      <span className="tabular-nums">
+                        {formatRupiah(recipeBreakdown.unitHpp)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Cost & Price Inputs */}
+          {itemType === 'raw_material' ? (
+            <div>
+              <label
+                htmlFor="prod-cost"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Harga Modal per {unit} (Rp)
+              </label>
+              <input
+                id="prod-cost"
+                type="number"
+                min={0}
+                max={1000000000}
+                step="any"
+                inputMode="decimal"
+                value={costPrice}
+                onChange={(e) => setCostPrice(e.target.value)}
+                placeholder="Contoh: 16 (untuk Rp 16/gram)"
+                className="w-full min-h-[44px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Otomatis dihitung ulang per satuan terkecil saat Anda mencatat pembelian bahan baku di menu Kulakan.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="prod-cost"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  {useRecipe ? 'HPP Otomatis dari Resep (Rp)' : 'Harga Modal / HPP (Rp)'}
+                </label>
+                <input
+                  id="prod-cost"
+                  type="number"
+                  min={0}
+                  max={1000000000}
+                  inputMode="numeric"
+                  readOnly={useRecipe}
+                  value={useRecipe ? String(recipeBreakdown.unitHpp) : costPrice}
+                  onChange={(e) => setCostPrice(e.target.value)}
+                  placeholder="12000"
+                  className={`w-full min-h-[44px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] ${
+                    useRecipe ? 'bg-teal-50/50 font-semibold text-[#0F766E]' : ''
+                  }`}
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {useRecipe
+                    ? 'Terisi otomatis secara real-time dari kalkulator resep.'
+                    : 'Terhitung ulang otomatis saat catat pembelian barang.'}
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="prod-price"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Harga Jual ke Pelanggan (Rp)
+                </label>
+                <input
+                  id="prod-price"
+                  type="number"
+                  required
+                  min={0}
+                  max={1000000000}
+                  inputMode="numeric"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="18000"
+                  className="w-full min-h-[44px] px-3.5 text-sm tabular-nums border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                />
+                {numericPrice > 0 && (
+                  <p
+                    className={`text-[11px] font-semibold mt-1 tabular-nums ${
+                      unitMargin >= 0 ? 'text-[#0F766E]' : 'text-red-700'
+                    }`}
+                  >
+                    Estimasi Keuntungan Bersih: {formatRupiah(unitMargin)} ({marginPct}%)
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="pt-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
             {product && onDelete ? (
@@ -352,7 +873,7 @@ export function ProductModal({
                     onClick={handleConfirmDelete}
                     className="min-h-[44px] px-4 text-xs font-semibold bg-red-600 text-white rounded-xl hover:bg-red-700"
                   >
-                    {deleting ? 'Menghapus...' : 'Ya, Hapus Produk'}
+                    {deleting ? 'Menghapus...' : 'Ya, Hapus Item'}
                   </button>
                   <button
                     type="button"
@@ -369,7 +890,7 @@ export function ProductModal({
                   className="min-h-[44px] px-4 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded-xl transition-colors"
                 >
                   <Trash2 className="w-4 h-4" />
-                  <span>Hapus Produk</span>
+                  <span>Hapus Item</span>
                 </button>
               )
             ) : (
@@ -387,9 +908,15 @@ export function ProductModal({
               <button
                 type="submit"
                 disabled={saving}
-                className="flex-1 sm:flex-none min-h-[46px] px-5 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 disabled:bg-slate-300 transition-colors"
+                className="flex-1 sm:flex-none min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 transition-colors"
               >
-                {saving ? 'Menyimpan...' : product ? 'Simpan Perubahan' : 'Tambah Produk'}
+                {saving
+                  ? 'Menyimpan...'
+                  : product
+                  ? 'Simpan Perubahan'
+                  : itemType === 'raw_material'
+                  ? 'Tambah Bahan Baku'
+                  : 'Tambah Produk'}
               </button>
             </div>
           </div>

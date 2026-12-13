@@ -18,7 +18,9 @@ import {
   ArrowRight,
   BarChart3,
   Calculator,
+  CheckCircle2,
   Edit3,
+  Factory,
   LayoutDashboard,
   LogOut,
   Minus,
@@ -43,16 +45,27 @@ import {
 import type {
   PosCartItem,
   PosTransaction,
+  ProductItemType,
   StoreExpense,
   StoreProduct,
+  StoreProduction,
   StoreProfile,
   StorePurchase,
 } from '../types';
-import { ProductModal } from './ProductModal';
+import { ProductModal, type ProductSavePayload } from './ProductModal';
+import { ProductionModal } from './ProductionModal';
 import { PosCashierView } from './PosCashierView';
 import { PurchasesView } from './PurchasesView';
 import { FinancialReportsView } from './FinancialReportsView';
 import { SalesTrendChart } from './SalesTrendChart';
+import {
+  formatUnitCostRupiah,
+  getAvailablePortionsInCart,
+  getProductEffectiveHpp,
+  isOnSaleRecipeProduct,
+  isRawMaterial,
+  roundQty,
+} from '../utils/recipeMath';
 
 interface DashboardAppProps {
   user: User;
@@ -68,15 +81,27 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   const [transactions, setTransactions] = useState<PosTransaction[]>([]);
   const [purchases, setPurchases] = useState<StorePurchase[]>([]);
   const [expenses, setExpenses] = useState<StoreExpense[]>([]);
+  const [productions, setProductions] = useState<StoreProduction[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [productionBanner, setProductionBanner] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low'>('all');
+  const [itemTypeFilter, setItemTypeFilter] = useState<
+    'all' | 'finished_product' | 'raw_material'
+  >('all');
 
   // Product Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
+  const [modalDefaultItemType, setModalDefaultItemType] =
+    useState<ProductItemType>('finished_product');
+
+  // Production Modal state
+  const [isProductionModalOpen, setIsProductionModalOpen] = useState(false);
+  const [productionTargetProduct, setProductionTargetProduct] =
+    useState<StoreProduct | null>(null);
 
   // POS Cart state
   const [posCart, setPosCart] = useState<PosCartItem[]>([]);
@@ -205,25 +230,68 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
       }
     );
 
+    const productionsQuery = query(
+      collection(db, 'productions'),
+      where('userId', '==', user.uid),
+      limit(100)
+    );
+
+    const unsubProductions = onSnapshot(
+      productionsQuery,
+      (snapshot) => {
+        const list: StoreProduction[] = snapshot.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<StoreProduction, 'id'>),
+          }))
+          .sort((a, b) => {
+            const ta =
+              (a.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ??
+              Date.now();
+            const tb =
+              (b.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ??
+              Date.now();
+            return tb - ta;
+          });
+        setProductions(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'productions');
+      }
+    );
+
     return () => {
       unsubProducts();
       unsubTx();
       unsubPurchases();
       unsubExpenses();
+      unsubProductions();
     };
   }, [user.uid]);
 
+  const productMap = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
+  );
+
   const metrics = useMemo(() => {
     const totalProducts = products.length;
+    const finishedProducts = products.filter((p) => !isRawMaterial(p));
+    const rawMaterials = products.filter((p) => isRawMaterial(p));
     const inventoryCostValue = products.reduce(
-      (sum, p) => sum + p.stock * (p.costPrice ?? 0),
+      (sum, p) => sum + Math.round(p.stock * (p.costPrice ?? 0)),
       0
     );
-    const lowStockProducts = products.filter((p) => p.stock <= 5);
+
+    const getEffectiveAvailable = (p: StoreProduct): number =>
+      isOnSaleRecipeProduct(p)
+        ? getAvailablePortionsInCart(p, [], productMap)
+        : p.stock;
+
+    const lowStockProducts = products.filter((p) => getEffectiveAvailable(p) <= 5);
     const lowStockCount = lowStockProducts.length;
     const totalSales = transactions.reduce((sum, tx) => sum + tx.totalAmount, 0);
 
-    const prodMap = new Map(products.map((p) => [p.id, p]));
     const totalGrossProfit = transactions.reduce((sum, tx) => {
       if (typeof tx.grossProfit === 'number') return sum + tx.grossProfit;
       const cogs =
@@ -233,7 +301,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
               (s, item) =>
                 s +
                 (item.cogsSubtotal ??
-                  (item.unitCost ?? prodMap.get(item.productId)?.costPrice ?? 0) *
+                  (item.unitCost ?? productMap.get(item.productId)?.costPrice ?? 0) *
                     item.quantity),
               0
             );
@@ -242,18 +310,27 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
 
     return {
       totalProducts,
+      finishedCount: finishedProducts.length,
+      rawMaterialCount: rawMaterials.length,
       inventoryCostValue,
       lowStockProducts,
       lowStockCount,
       totalSales,
       totalGrossProfit,
     };
-  }, [products, transactions]);
+  }, [products, transactions, productMap]);
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return products.filter((p) => {
-      if (stockFilter === 'low' && p.stock > 5) return false;
+      if (itemTypeFilter === 'finished_product' && isRawMaterial(p)) return false;
+      if (itemTypeFilter === 'raw_material' && !isRawMaterial(p)) return false;
+      if (stockFilter === 'low') {
+        const avail = isOnSaleRecipeProduct(p)
+          ? getAvailablePortionsInCart(p, [], productMap)
+          : p.stock;
+        if (avail > 5) return false;
+      }
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -261,19 +338,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         (p.sku && p.sku.toLowerCase().includes(q))
       );
     });
-  }, [products, searchTerm, stockFilter]);
+  }, [products, itemTypeFilter, stockFilter, searchTerm, productMap]);
 
   const posCartCount = posCart.reduce((s, item) => s + item.quantity, 0);
 
-  const handleSaveProduct = async (payload: {
-    name: string;
-    sku: string;
-    category: string;
-    price: number;
-    costPrice: number;
-    stock: number;
-    unit: string;
-  }) => {
+  const handleSaveProduct = async (payload: ProductSavePayload) => {
     try {
       if (editingProduct) {
         await updateDoc(doc(db, 'products', editingProduct.id), {
@@ -284,6 +353,13 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
           costPrice: payload.costPrice,
           stock: payload.stock,
           unit: payload.unit,
+          itemType: payload.itemType,
+          useRecipe: payload.useRecipe,
+          recipeYield: payload.recipeYield,
+          recipeCostMode: payload.recipeCostMode,
+          recipeExtraCost: payload.recipeExtraCost,
+          recipeItems: payload.recipeItems,
+          stockDeductionMode: payload.stockDeductionMode,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -297,6 +373,13 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
           costPrice: payload.costPrice,
           stock: payload.stock,
           unit: payload.unit,
+          itemType: payload.itemType,
+          useRecipe: payload.useRecipe,
+          recipeYield: payload.recipeYield,
+          recipeCostMode: payload.recipeCostMode,
+          recipeExtraCost: payload.recipeExtraCost,
+          recipeItems: payload.recipeItems,
+          stockDeductionMode: payload.stockDeductionMode,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -317,7 +400,8 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
 
   const handleQuickAdjustStock = async (product: StoreProduct, delta: number) => {
     setActionError(null);
-    const nextStock = product.stock + delta;
+    if (isOnSaleRecipeProduct(product)) return;
+    const nextStock = roundQty(product.stock + delta);
     if (nextStock < 0) return;
     try {
       await updateDoc(doc(db, 'products', product.id), {
@@ -330,18 +414,22 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   };
 
   const handleAddToPosCart = (product: StoreProduct) => {
-    if (product.stock <= 0) return;
+    if (isRawMaterial(product)) return;
+    const availableStock = getAvailablePortionsInCart(product, posCart, productMap);
+    const effectiveCost = getProductEffectiveHpp(product, productMap);
+    if (availableStock <= 0) return;
+
     setPosCart((prev) => {
       const existing = prev.find((c) => c.productId === product.id);
       if (existing) {
-        if (existing.quantity >= product.stock) return prev;
+        if (existing.quantity >= availableStock) return prev;
         return prev.map((c) =>
           c.productId === product.id
             ? {
                 ...c,
                 quantity: c.quantity + 1,
-                maxStock: product.stock,
-                costPrice: product.costPrice ?? 0,
+                maxStock: availableStock,
+                costPrice: effectiveCost,
               }
             : c
         );
@@ -352,10 +440,10 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
           productId: product.id,
           name: product.name,
           price: product.price,
-          costPrice: product.costPrice ?? 0,
+          costPrice: effectiveCost,
           unit: product.unit,
           quantity: 1,
-          maxStock: product.stock,
+          maxStock: availableStock,
         },
       ];
     });
@@ -495,6 +583,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   type="button"
                   onClick={() => {
                     setEditingProduct(null);
+                    setModalDefaultItemType('finished_product');
                     setIsModalOpen(true);
                   }}
                   className="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
@@ -515,12 +604,12 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   <Package className="w-6 h-6" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-500">Total Produk</p>
+                  <p className="text-xs font-medium text-slate-500">Total Produk &amp; Bahan</p>
                   <p className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums mt-0.5">
                     {metrics.totalProducts}
                   </p>
                   <p className="text-[11px] text-slate-400 tabular-nums truncate mt-0.5">
-                    Aset HPP {formatRupiah(metrics.inventoryCostValue)}
+                    {metrics.finishedCount} Jual · {metrics.rawMaterialCount} Bahan · Aset {formatRupiah(metrics.inventoryCostValue)}
                   </p>
                 </div>
               </div>
@@ -677,37 +766,142 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {metrics.lowStockProducts.slice(0, 6).map((p) => (
-                    <div
-                      key={p.id}
-                      className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 truncate">
-                          {p.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500">{p.category}</p>
-                      </div>
-                      <span
-                        className={`text-xs font-bold tabular-nums shrink-0 ${
-                          p.stock <= 0 ? 'text-red-700' : 'text-amber-700'
-                        }`}
+                  {metrics.lowStockProducts.slice(0, 6).map((p) => {
+                    const isOnSale = isOnSaleRecipeProduct(p);
+                    const effectiveStock = isOnSale
+                      ? getAvailablePortionsInCart(p, [], productMap)
+                      : p.stock;
+                    return (
+                      <div
+                        key={p.id}
+                        className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between gap-3"
                       >
-                        {p.stock <= 0 ? 'Habis' : `${p.stock} ${p.unit}`}
-                      </span>
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {p.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {p.category}
+                            {isRawMaterial(p) ? ' · Bahan Baku' : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-bold tabular-nums shrink-0 ${
+                            effectiveStock <= 0 ? 'text-red-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {effectiveStock <= 0
+                            ? 'Habis'
+                            : `${effectiveStock} ${p.unit}`}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}
           </div>
         )}
 
-        {/* TAB 1: PRODUK & STOK */}
+        {/* TAB 1: PRODUK, BAHAN BAKU & RESEP */}
         {activeTab === 'produk' && (
           <section className="space-y-5">
-            {/* Search, Filter & Add CTA */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {productionBanner && (
+              <div
+                role="status"
+                className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0F766E]" />
+                  <span>{productionBanner}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProductionBanner(null)}
+                  className="font-semibold underline shrink-0"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
+
+            {/* Category Tabs + Search + Stock Filter + Actions */}
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* Item Type Filter: All / Produk Siap Jual / Bahan Baku */}
+                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setItemTypeFilter('all')}
+                    className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                      itemTypeFilter === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semua ({products.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setItemTypeFilter('finished_product')}
+                    className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                      itemTypeFilter === 'finished_product'
+                        ? 'bg-white text-[#0F766E] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Produk Siap Jual ({metrics.finishedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setItemTypeFilter('raw_material')}
+                    className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                      itemTypeFilter === 'raw_material'
+                        ? 'bg-white text-[#0F766E] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Bahan Baku ({metrics.rawMaterialCount})
+                  </button>
+                </div>
+
+                {/* Production & Add CTA */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProductionTargetProduct(null);
+                      setIsProductionModalOpen(true);
+                    }}
+                    className="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Factory className="w-4 h-4 text-[#0F766E]" />
+                    <span>Catat Produksi</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProduct(null);
+                      setModalDefaultItemType(
+                        itemTypeFilter === 'raw_material'
+                          ? 'raw_material'
+                          : 'finished_product'
+                      );
+                      setIsModalOpen(true);
+                    }}
+                    className="min-h-[44px] px-4 sm:px-5 bg-[#0F766E] text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-[#115E59] shadow-sm transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {itemTypeFilter === 'raw_material'
+                        ? 'Tambah Bahan Baku'
+                        : 'Tambah Produk'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               <div className="flex flex-1 items-center gap-2.5">
                 <div className="relative flex-1 sm:max-w-xs">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -715,8 +909,8 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     type="search"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Cari produk atau SKU..."
-                    className="w-full min-h-[44px] pl-10 pr-3.5 text-sm bg-white border border-slate-200/80 shadow-sm rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    placeholder="Cari nama produk, bahan, atau SKU..."
+                    className="w-full min-h-[42px] pl-10 pr-3.5 text-sm bg-white border border-slate-200/80 shadow-xs rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                   />
                 </div>
 
@@ -724,18 +918,18 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   <button
                     type="button"
                     onClick={() => setStockFilter('all')}
-                    className={`min-h-[36px] px-3 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`min-h-[34px] px-3 text-xs font-semibold rounded-lg transition-colors ${
                       stockFilter === 'all'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600'
                     }`}
                   >
-                    Semua
+                    Semua Stok
                   </button>
                   <button
                     type="button"
                     onClick={() => setStockFilter('low')}
-                    className={`min-h-[36px] px-3 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`min-h-[34px] px-3 text-xs font-semibold rounded-lg transition-colors ${
                       stockFilter === 'low'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600'
@@ -745,18 +939,6 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   </button>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingProduct(null);
-                  setIsModalOpen(true);
-                }}
-                className="min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] shadow-sm transition-colors inline-flex items-center justify-center gap-2 shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Tambah Produk</span>
-              </button>
             </div>
 
             {loadingProducts ? (
@@ -775,33 +957,49 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                 </div>
                 <h2 className="font-display text-xl font-semibold text-slate-900">
                   {products.length === 0
-                    ? `Belum ada produk di ${profile.storeName}`
-                    : 'Produk tidak ditemukan'}
+                    ? `Belum ada produk atau bahan baku di ${profile.storeName}`
+                    : 'Item tidak ditemukan'}
                 </h2>
-                <p className="text-sm text-slate-500 max-w-sm mx-auto">
+                <p className="text-sm text-slate-500 max-w-md mx-auto">
                   {products.length === 0
-                    ? 'Tambahkan produk pertama Anda untuk mulai mencatat stok barang dan melayani transaksi kasir.'
-                    : 'Coba ubah kata kunci pencarian atau filter stok.'}
+                    ? 'Tambahkan Bahan Baku (tepung, gula, kopi, kemasan) atau Produk Siap Jual dengan kalkulator resep HPP otomatis.'
+                    : 'Coba ubah filter kategori, status stok, atau kata kunci pencarian.'}
                 </p>
                 {products.length === 0 && (
                   <button
                     type="button"
                     onClick={() => {
                       setEditingProduct(null);
+                      setModalDefaultItemType(
+                        itemTypeFilter === 'raw_material'
+                          ? 'raw_material'
+                          : 'finished_product'
+                      );
                       setIsModalOpen(true);
                     }}
                     className="min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] inline-flex items-center gap-2 shadow-sm"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Tambah Produk Pertama</span>
+                    <span>Tambah Item Pertama</span>
                   </button>
                 )}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredProducts.map((product) => {
-                  const isLow = product.stock > 0 && product.stock <= 5;
-                  const isOut = product.stock <= 0;
+                  const raw = isRawMaterial(product);
+                  const onSale = isOnSaleRecipeProduct(product);
+                  const isBatchRecipe =
+                    !raw &&
+                    Boolean(product.useRecipe) &&
+                    product.stockDeductionMode !== 'on_sale';
+                  const effectiveStock = onSale
+                    ? getAvailablePortionsInCart(product, [], productMap)
+                    : product.stock;
+                  const effectiveHpp = getProductEffectiveHpp(product, productMap);
+                  const isLow = effectiveStock > 0 && effectiveStock <= 5;
+                  const isOut = effectiveStock <= 0;
+
                   return (
                     <article
                       key={product.id}
@@ -810,7 +1008,13 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                       <div>
                         <div className="flex items-center justify-between gap-2 text-xs text-slate-500 mb-1.5">
                           <span className="truncate">
-                            {product.category}
+                            {raw
+                              ? `Bahan Baku · ${product.category}`
+                              : product.useRecipe
+                              ? onSale
+                                ? `Resep Pesan-Buat · ${product.category}`
+                                : `Resep Batch · ${product.category}`
+                              : product.category}
                             {product.sku ? ` · ${product.sku}` : ''}
                           </span>
                           <span
@@ -822,7 +1026,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                                 : 'text-[#0F766E]'
                             }`}
                           >
-                            {isOut
+                            {onSale
+                              ? isOut
+                                ? 'Bahan Habis'
+                                : `Bisa buat ${effectiveStock} ${product.unit}`
+                              : isOut
                               ? 'Stok Habis'
                               : isLow
                               ? `Menipis (${product.stock})`
@@ -834,67 +1042,125 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                           {product.name}
                         </h3>
 
-                        <p className="text-lg font-bold text-slate-900 tabular-nums">
-                          {formatRupiah(product.price)}
-                          <span className="text-xs font-normal text-slate-500 ml-1">
-                            / {product.unit}
-                          </span>
-                        </p>
-                        <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                          Modal (HPP): {formatRupiah(product.costPrice ?? 0)}
-                        </p>
+                        {raw ? (
+                          <>
+                            <p className="text-lg font-bold text-slate-900 tabular-nums">
+                              {formatUnitCostRupiah(product.costPrice ?? 0)}
+                              <span className="text-xs font-normal text-slate-500 ml-1">
+                                / {product.unit}
+                              </span>
+                            </p>
+                            <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                              Nilai Stok:{' '}
+                              {formatRupiah(
+                                Math.round(product.stock * (product.costPrice ?? 0))
+                              )}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-lg font-bold text-slate-900 tabular-nums">
+                              {formatRupiah(product.price)}
+                              <span className="text-xs font-normal text-slate-500 ml-1">
+                                / {product.unit}
+                              </span>
+                            </p>
+                            <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                              {product.useRecipe ? 'HPP Resep: ' : 'Modal (HPP): '}
+                              {formatRupiah(effectiveHpp)} · Laba{' '}
+                              <span className="font-semibold text-[#0F766E]">
+                                {formatRupiah(product.price - effectiveHpp)}
+                              </span>
+                            </p>
+                          </>
+                        )}
                       </div>
 
-                      <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                        {/* Quick Stock Steppers (44x44px hitboxes) */}
-                        <div className="inline-flex items-center border border-slate-200 rounded-xl">
-                          <button
-                            type="button"
-                            disabled={product.stock <= 0}
-                            onClick={() => handleQuickAdjustStock(product, -1)}
-                            aria-label={`Kurangi stok ${product.name}`}
-                            className="w-11 h-11 flex items-center justify-center text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="w-9 text-center text-xs font-semibold tabular-nums">
-                            {product.stock}
+                      <div className="pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                        {/* Quick Stock Steppers or Auto indicator */}
+                        {onSale ? (
+                          <span className="text-[11px] font-medium text-slate-500">
+                            Potong bahan saat jual
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickAdjustStock(product, 1)}
-                            aria-label={`Tambah stok ${product.name}`}
-                            className="w-11 h-11 flex items-center justify-center text-slate-700 hover:bg-slate-50"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="inline-flex items-center border border-slate-200 rounded-xl">
+                            <button
+                              type="button"
+                              disabled={product.stock <= 0}
+                              onClick={() => handleQuickAdjustStock(product, -1)}
+                              aria-label={`Kurangi stok ${product.name}`}
+                              className="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                            >
+                              <Minus className="w-4 h-4" />
+                            </button>
+                            <span className="min-w-[36px] px-1 text-center text-xs font-semibold tabular-nums">
+                              {product.stock}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleQuickAdjustStock(product, 1)}
+                              aria-label={`Tambah stok ${product.name}`}
+                              className="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-50"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
                               setEditingProduct(product);
+                              setModalDefaultItemType(
+                                product.itemType ?? 'finished_product'
+                              );
                               setIsModalOpen(true);
                             }}
                             aria-label={`Edit ${product.name}`}
-                            className="min-h-[44px] px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50"
+                            className="min-h-[40px] px-2.5 inline-flex items-center gap-1 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Ubah</span>
                           </button>
 
-                          <button
-                            type="button"
-                            disabled={isOut}
-                            onClick={() => {
-                              handleAddToPosCart(product);
-                              setActiveTab('kasir');
-                            }}
-                            className="min-h-[44px] px-3.5 text-xs font-semibold bg-[#0F766E] text-white rounded-xl hover:bg-[#115E59] disabled:bg-slate-200 disabled:text-slate-500 transition-colors whitespace-nowrap"
-                          >
-                            + Kasir
-                          </button>
+                          {raw ? (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('pembelian')}
+                              className="min-h-[40px] px-3 text-xs font-semibold bg-teal-50 text-[#0F766E] rounded-xl hover:bg-teal-100 transition-colors whitespace-nowrap"
+                            >
+                              Kulakan
+                            </button>
+                          ) : (
+                            <>
+                              {isBatchRecipe && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProductionTargetProduct(product);
+                                    setIsProductionModalOpen(true);
+                                  }}
+                                  className="min-h-[40px] px-2.5 text-xs font-semibold bg-teal-50 text-[#0F766E] rounded-xl hover:bg-teal-100 transition-colors whitespace-nowrap inline-flex items-center gap-1"
+                                >
+                                  <Factory className="w-3.5 h-3.5" />
+                                  <span>Produksi</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={isOut}
+                                onClick={() => {
+                                  handleAddToPosCart(product);
+                                  setActiveTab('kasir');
+                                }}
+                                className="min-h-[40px] px-3 text-xs font-semibold bg-[#0F766E] text-white rounded-xl hover:bg-[#115E59] disabled:bg-slate-200 disabled:text-slate-500 transition-colors whitespace-nowrap"
+                              >
+                                + Kasir
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     </article>
@@ -939,6 +1205,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
             transactions={transactions}
             purchases={purchases}
             expenses={expenses}
+            productions={productions}
             onUpdateStoreProfile={handleUpdateStoreProfile}
             onGoToCashier={() => setActiveTab('kasir')}
           />
@@ -1029,9 +1296,21 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
       <ProductModal
         isOpen={isModalOpen}
         product={editingProduct}
+        allProducts={products}
+        defaultItemType={modalDefaultItemType}
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveProduct}
         onDelete={handleDeleteProduct}
+      />
+
+      {/* Batch Production Modal */}
+      <ProductionModal
+        isOpen={isProductionModalOpen}
+        userId={user.uid}
+        initialProduct={productionTargetProduct}
+        allProducts={products}
+        onClose={() => setIsProductionModalOpen(false)}
+        onSuccess={(msg) => setProductionBanner(msg)}
       />
     </div>
   );

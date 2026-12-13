@@ -30,6 +30,13 @@ import type {
   StoreProduct,
   StorePurchase,
 } from '../types';
+import {
+  computeRecipeBreakdown,
+  formatUnitCostRupiah,
+  isRawMaterial,
+  roundQty,
+  roundUnitCost,
+} from '../utils/recipeMath';
 
 interface PurchasesViewProps {
   userId: string;
@@ -41,7 +48,7 @@ interface PurchasesViewProps {
 interface DraftPurchaseRow {
   productId: string;
   quantity: number;
-  unitCost: number;
+  lineTotal: number;
 }
 
 const EXPENSE_CATEGORIES: { id: ExpenseCategory; label: string }[] = [
@@ -92,15 +99,29 @@ export function PurchasesView({
   const [expError, setExpError] = useState<string | null>(null);
   const [deletingExpId, setDeletingExpId] = useState<string | null>(null);
 
+  const rawMaterialProducts = useMemo(
+    () => products.filter((p) => isRawMaterial(p)),
+    [products]
+  );
+
+  const finishedProducts = useMemo(
+    () => products.filter((p) => !isRawMaterial(p)),
+    [products]
+  );
+
   const handleAddRow = () => {
     if (products.length === 0) return;
-    const unused = products.find((p) => !rows.some((r) => r.productId === p.id)) ?? products[0];
+    const orderedPool = [...rawMaterialProducts, ...finishedProducts];
+    const unused =
+      orderedPool.find((p) => !rows.some((r) => r.productId === p.id)) ?? orderedPool[0];
+    const defaultQty = isRawMaterial(unused) ? 1000 : 10;
+    const defaultTotal = Math.round(defaultQty * (unused.costPrice ?? 0));
     setRows((prev) => [
       ...prev,
       {
         productId: unused.id,
-        quantity: 10,
-        unitCost: unused.costPrice ?? Math.round(unused.price * 0.7),
+        quantity: defaultQty,
+        lineTotal: defaultTotal,
       },
     ]);
   };
@@ -116,9 +137,7 @@ export function PurchasesView({
   const subtotal = useMemo(
     () =>
       rows.reduce((sum, r) => {
-        const qty = Math.max(0, Math.round(r.quantity || 0));
-        const cost = Math.max(0, Math.round(r.unitCost || 0));
-        return sum + qty * cost;
+        return sum + Math.max(0, Math.round(r.lineTotal || 0));
       }, 0),
     [rows]
   );
@@ -126,16 +145,15 @@ export function PurchasesView({
   const numericAdditionalCost = Math.max(0, Math.round(Number(additionalCost) || 0));
   const grandTotalPurchase = subtotal + numericAdditionalCost;
 
-  // Live HPP Weighted-Average preview for each row
+  // Live HPP Weighted-Average preview for each row (supports smallest-unit cost like Rp 16/gram)
   const previewRows = useMemo(() => {
-    const totalQtyAll = rows.reduce((s, r) => s + Math.max(0, Math.round(r.quantity || 0)), 0);
+    const totalQtyAll = rows.reduce((s, r) => s + Math.max(0, r.quantity || 0), 0);
     return rows.map((row) => {
       const prod = products.find((p) => p.id === row.productId);
-      const qty = Math.max(0, Math.round(row.quantity || 0));
-      const unitCost = Math.max(0, Math.round(row.unitCost || 0));
-      const itemSub = qty * unitCost;
+      const qty = Math.max(0, roundQty(row.quantity || 0));
+      const itemSub = Math.max(0, Math.round(row.lineTotal || 0));
+      const unitCost = qty > 0 ? roundUnitCost(itemSub / qty) : 0;
 
-      // Distribute additional shipping/handling cost proportionally by subtotal (or qty if subtotal is 0)
       const shareRatio =
         subtotal > 0 ? itemSub / subtotal : totalQtyAll > 0 ? qty / totalQtyAll : 0;
       const allocatedExtra = numericAdditionalCost * shareRatio;
@@ -143,11 +161,13 @@ export function PurchasesView({
 
       const prevStock = prod?.stock ?? 0;
       const prevCost = prod?.costPrice ?? 0;
-      const totalNewStock = prevStock + qty;
-      const newAverageCost =
+      const totalNewStock = roundQty(prevStock + qty);
+      const rawAvg =
         totalNewStock > 0
-          ? Math.round((prevStock * prevCost + effectiveTotalItemCost) / totalNewStock)
+          ? (prevStock * prevCost + effectiveTotalItemCost) / totalNewStock
           : unitCost;
+      const newAverageCost =
+        prod && isRawMaterial(prod) ? roundUnitCost(rawAvg) : Math.round(rawAvg);
 
       return {
         row,
@@ -178,7 +198,7 @@ export function PurchasesView({
       return;
     }
     if (rows.length === 0) {
-      setPurchaseError('Tambahkan minimal 1 barang yang dibeli.');
+      setPurchaseError('Tambahkan minimal 1 barang atau bahan baku yang dibeli.');
       return;
     }
     if (rows.length > 30) {
@@ -188,15 +208,15 @@ export function PurchasesView({
 
     for (const item of previewRows) {
       if (!item.prod) {
-        setPurchaseError('Pilih produk yang valid pada setiap baris.');
+        setPurchaseError('Pilih item yang valid pada setiap baris.');
         return;
       }
       if (item.qty <= 0) {
         setPurchaseError(`Jumlah beli untuk "${item.prod.name}" harus lebih dari 0.`);
         return;
       }
-      if (item.unitCost < 0) {
-        setPurchaseError(`Harga beli untuk "${item.prod.name}" tidak boleh negatif.`);
+      if (item.itemSub < 0) {
+        setPurchaseError(`Total harga beli untuk "${item.prod.name}" tidak boleh negatif.`);
         return;
       }
     }
@@ -207,7 +227,6 @@ export function PurchasesView({
       const purchaseNumber = `PO-${new Date().getFullYear()}-${rand}`;
       const purchaseId = `pur-${Date.now()}-${rand}`;
 
-      // Aggregate if the same product appears multiple times in one purchase invoice
       const aggregatedByProduct = new Map<
         string,
         { qty: number; extraAndSub: number; prod: StoreProduct }
@@ -222,7 +241,7 @@ export function PurchasesView({
 
         const existingAgg = aggregatedByProduct.get(prod.id);
         if (existingAgg) {
-          existingAgg.qty += item.qty;
+          existingAgg.qty = roundQty(existingAgg.qty + item.qty);
           existingAgg.extraAndSub += effectiveCost;
         } else {
           aggregatedByProduct.set(prod.id, {
@@ -264,18 +283,56 @@ export function PurchasesView({
         updatedAt: serverTimestamp(),
       });
 
+      // Build updated product map so recipe finished goods can recalculate HPP automatically
+      const updatedProductMap = new Map<string, StoreProduct>(
+        products.map((p) => [p.id, { ...p }])
+      );
+
       for (const [productId, agg] of aggregatedByProduct.entries()) {
         const oldStock = agg.prod.stock;
         const oldCost = agg.prod.costPrice ?? 0;
-        const newStock = oldStock + agg.qty;
-        const newAvgCost =
-          newStock > 0 ? Math.round((oldStock * oldCost + agg.extraAndSub) / newStock) : oldCost;
+        const newStock = roundQty(oldStock + agg.qty);
+        const rawAvg =
+          newStock > 0 ? (oldStock * oldCost + agg.extraAndSub) / newStock : oldCost;
+        const newAvgCost = isRawMaterial(agg.prod)
+          ? roundUnitCost(rawAvg)
+          : Math.round(rawAvg);
 
         batch.update(doc(db, 'products', productId), {
           stock: newStock,
           costPrice: newAvgCost,
           updatedAt: serverTimestamp(),
         });
+
+        const cloned = updatedProductMap.get(productId);
+        if (cloned) {
+          cloned.stock = newStock;
+          cloned.costPrice = newAvgCost;
+        }
+      }
+
+      // Cascade HPP recalculation to finished products using any updated raw material
+      for (const prod of products) {
+        if (
+          !isRawMaterial(prod) &&
+          prod.useRecipe &&
+          prod.recipeItems &&
+          prod.recipeItems.length > 0 &&
+          prod.recipeItems.some((ing) => aggregatedByProduct.has(ing.materialId)) &&
+          !aggregatedByProduct.has(prod.id)
+        ) {
+          const nextBreakdown = computeRecipeBreakdown(
+            prod.recipeItems,
+            prod.recipeYield ?? 1,
+            prod.recipeExtraCost ?? 0,
+            prod.recipeCostMode ?? 'per_unit',
+            updatedProductMap
+          );
+          batch.update(doc(db, 'products', prod.id), {
+            costPrice: nextBreakdown.unitHpp,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       await batch.commit();
@@ -285,7 +342,7 @@ export function PurchasesView({
       setNotes('');
       setRows([]);
       setPurchaseSuccess(
-        `Pembelian #${purchaseNumber} dicatat. Stok dan HPP rata-rata produk diperbarui otomatis.`
+        `Pembelian #${purchaseNumber} dicatat. Stok & HPP rata-rata (termasuk resep terkait) diperbarui otomatis.`
       );
       setTimeout(() => setPurchaseSuccess(null), 4000);
     } catch (err) {
@@ -493,22 +550,37 @@ export function PurchasesView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <select
-                          aria-label="Pilih produk dibeli"
+                          aria-label="Pilih bahan baku atau produk dibeli"
                           value={item.row.productId}
                           onChange={(e) => {
                             const nextProd = products.find((p) => p.id === e.target.value);
+                            const nextQty = nextProd && isRawMaterial(nextProd) ? 1000 : 10;
                             updateRow(idx, {
                               productId: e.target.value,
-                              unitCost: nextProd?.costPrice ?? 0,
+                              quantity: nextQty,
+                              lineTotal: Math.round(nextQty * (nextProd?.costPrice ?? 0)),
                             });
                           }}
-                          className="flex-1 min-h-[42px] px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                          className="flex-1 min-h-[42px] px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                         >
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} (Stok: {p.stock} {p.unit})
-                            </option>
-                          ))}
+                          {rawMaterialProducts.length > 0 && (
+                            <optgroup label="Bahan Baku (Produksi)">
+                              {rawMaterialProducts.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  [Bahan Baku] {p.name} (Stok: {p.stock} {p.unit})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {finishedProducts.length > 0 && (
+                            <optgroup label="Produk Siap Jual">
+                              {finishedProducts.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  [Produk Jual] {p.name} (Stok: {p.stock} {p.unit})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
                         </select>
 
                         <button
@@ -528,7 +600,8 @@ export function PurchasesView({
                           </label>
                           <input
                             type="number"
-                            min={1}
+                            min={0.01}
+                            step="any"
                             required
                             value={item.row.quantity}
                             onChange={(e) =>
@@ -539,33 +612,36 @@ export function PurchasesView({
                         </div>
                         <div>
                           <label className="block text-[11px] text-slate-500 mb-1">
-                            Harga Beli / {item.prod?.unit || 'pcs'}
+                            Total Harga Beli (Rp)
                           </label>
                           <input
                             type="number"
                             min={0}
                             required
-                            value={item.row.unitCost}
+                            value={item.row.lineTotal}
                             onChange={(e) =>
-                              updateRow(idx, { unitCost: Number(e.target.value) })
+                              updateRow(idx, { lineTotal: Number(e.target.value) })
                             }
+                            placeholder="16000"
                             className="w-full min-h-[40px] px-3 text-sm tabular-nums bg-white border border-slate-200 rounded-lg"
                           />
                         </div>
                         <div className="col-span-2 sm:col-span-1 flex flex-col justify-end">
-                          <span className="text-[11px] text-slate-500">Subtotal</span>
+                          <span className="text-[11px] text-slate-500">
+                            Modal / {item.prod?.unit || 'pcs'}
+                          </span>
                           <span className="text-sm font-semibold text-slate-900 tabular-nums py-2">
-                            {formatRupiah(item.itemSub)}
+                            {formatUnitCostRupiah(item.unitCost)}
                           </span>
                         </div>
                       </div>
 
                       <div className="text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
                         <span>
-                          HPP Lama: {formatRupiah(item.prevCost)}
+                          Modal Lama: {formatUnitCostRupiah(item.prevCost)}/{item.prod?.unit}
                         </span>
-                        <span className="font-semibold text-teal-800 tabular-nums">
-                          HPP Rata-rata Baru: {formatRupiah(item.newAverageCost)}
+                        <span className="font-semibold text-[#0F766E] tabular-nums">
+                          Modal Rata-rata Baru: {formatUnitCostRupiah(item.newAverageCost)}/{item.prod?.unit}
                         </span>
                       </div>
                     </div>

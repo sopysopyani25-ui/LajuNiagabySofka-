@@ -21,6 +21,13 @@ import type {
   PosTransaction,
   StoreProduct,
 } from '../types';
+import {
+  getAvailablePortionsInCart,
+  getProductEffectiveHpp,
+  isOnSaleRecipeProduct,
+  isRawMaterial,
+  roundQty,
+} from '../utils/recipeMath';
 
 interface PosCashierViewProps {
   userId: string;
@@ -50,9 +57,20 @@ export function PosCashierView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastReceipt, setLastReceipt] = useState<PosTransaction | null>(null);
 
+  const productMap = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
+  );
+
+  // Only sellable finished products appear at Cashier
+  const sellableProducts = useMemo(
+    () => products.filter((p) => !isRawMaterial(p)),
+    [products]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
+    return sellableProducts.filter((p) => {
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -60,7 +78,7 @@ export function PosCashierView({
         (p.sku && p.sku.toLowerCase().includes(q))
       );
     });
-  }, [products, search]);
+  }, [sellableProducts, search]);
 
   const totalAmount = useMemo(
     () => cart.reduce((sum, item) => sum + item.price * item.quantity, 0),
@@ -70,11 +88,13 @@ export function PosCashierView({
   const totalCogs = useMemo(
     () =>
       cart.reduce((sum, item) => {
-        const liveCost =
-          products.find((p) => p.id === item.productId)?.costPrice ?? item.costPrice ?? 0;
+        const liveProd = productMap.get(item.productId);
+        const liveCost = liveProd
+          ? getProductEffectiveHpp(liveProd, productMap)
+          : item.costPrice ?? 0;
         return sum + liveCost * item.quantity;
       }, 0),
-    [cart, products]
+    [cart, productMap]
   );
 
   const parsedCash = useMemo(() => {
@@ -101,11 +121,51 @@ export function PosCashierView({
       return;
     }
 
+    // Aggregate all stock deductions (finished products + raw materials for on_sale items)
+    const finishedDeductions = new Map<string, number>();
+    const rawDeductions = new Map<string, number>();
+
     for (const cartItem of cart) {
-      const liveProd = products.find((p) => p.id === cartItem.productId);
-      if (!liveProd || liveProd.stock < cartItem.quantity) {
+      const liveProd = productMap.get(cartItem.productId);
+      if (!liveProd) {
+        setErrorMsg(`Produk "${cartItem.name}" tidak ditemukan.`);
+        return;
+      }
+
+      if (isOnSaleRecipeProduct(liveProd)) {
+        const yieldVal = Math.max(1, liveProd.recipeYield ?? 1);
+        for (const ing of liveProd.recipeItems ?? []) {
+          const needed = roundQty((ing.quantity / yieldVal) * cartItem.quantity);
+          rawDeductions.set(
+            ing.materialId,
+            roundQty((rawDeductions.get(ing.materialId) ?? 0) + needed)
+          );
+        }
+      } else {
+        finishedDeductions.set(
+          liveProd.id,
+          roundQty((finishedDeductions.get(liveProd.id) ?? 0) + cartItem.quantity)
+        );
+      }
+    }
+
+    // Validate finished goods stock
+    for (const [prodId, qtyNeeded] of finishedDeductions.entries()) {
+      const prod = productMap.get(prodId);
+      if (!prod || prod.stock < qtyNeeded) {
         setErrorMsg(
-          `Stok "${cartItem.name}" tidak mencukupi (tersisa ${liveProd?.stock ?? 0} ${cartItem.unit}).`
+          `Stok "${prod?.name ?? 'Produk'}" tidak mencukupi (tersisa ${prod?.stock ?? 0} ${prod?.unit ?? ''}).`
+        );
+        return;
+      }
+    }
+
+    // Validate raw material stock for on-sale recipe products
+    for (const [matId, qtyNeeded] of rawDeductions.entries()) {
+      const mat = productMap.get(matId);
+      if (!mat || mat.stock < qtyNeeded) {
+        setErrorMsg(
+          `Stok bahan baku "${mat?.name ?? 'Bahan'}" tidak mencukupi untuk pesanan ini (butuh ${qtyNeeded} ${mat?.unit ?? ''}, tersedia ${mat?.stock ?? 0} ${mat?.unit ?? ''}).`
         );
         return;
       }
@@ -118,8 +178,10 @@ export function PosCashierView({
       const txId = `tx-${Date.now()}-${rand}`;
 
       const txItems = cart.slice(0, 30).map((item) => {
-        const liveProd = products.find((p) => p.id === item.productId);
-        const unitCost = liveProd?.costPrice ?? item.costPrice ?? 0;
+        const liveProd = productMap.get(item.productId);
+        const unitCost = liveProd
+          ? getProductEffectiveHpp(liveProd, productMap)
+          : item.costPrice ?? 0;
         const subtotal = item.price * item.quantity;
         const cogsSubtotal = unitCost * item.quantity;
         return {
@@ -153,11 +215,21 @@ export function PosCashierView({
         createdAt: serverTimestamp(),
       });
 
-      for (const item of cart) {
-        const liveProd = products.find((p) => p.id === item.productId);
+      for (const [prodId, deductQty] of finishedDeductions.entries()) {
+        const liveProd = productMap.get(prodId);
         if (liveProd) {
-          batch.update(doc(db, 'products', item.productId), {
-            stock: Math.max(0, liveProd.stock - item.quantity),
+          batch.update(doc(db, 'products', prodId), {
+            stock: Math.max(0, roundQty(liveProd.stock - deductQty)),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      for (const [matId, deductQty] of rawDeductions.entries()) {
+        const liveMat = productMap.get(matId);
+        if (liveMat) {
+          batch.update(doc(db, 'products', matId), {
+            stock: Math.max(0, roundQty(liveMat.stock - deductQty)),
             updatedAt: serverTimestamp(),
           });
         }
@@ -237,7 +309,9 @@ export function PosCashierView({
               {filteredProducts.map((product) => {
                 const inCartQty =
                   cart.find((c) => c.productId === product.id)?.quantity ?? 0;
-                const canAdd = product.stock > inCartQty;
+                const isOnSale = isOnSaleRecipeProduct(product);
+                const maxSellable = getAvailablePortionsInCart(product, cart, productMap);
+                const canAdd = maxSellable > inCartQty;
                 return (
                   <button
                     key={product.id}
@@ -254,6 +328,7 @@ export function PosCashierView({
                       <div className="min-w-0">
                         <p className="text-[11px] text-slate-500 truncate">
                           {product.category}
+                          {isOnSale ? ' · Pesan Buat' : ''}
                           {product.sku ? ` · ${product.sku}` : ''}
                         </p>
                         <p className="text-sm font-semibold text-slate-900 line-clamp-1 mt-0.5">
@@ -261,7 +336,7 @@ export function PosCashierView({
                         </p>
                       </div>
                       {inCartQty > 0 && (
-                        <span className="text-xs font-semibold text-teal-800 tabular-nums shrink-0">
+                        <span className="text-xs font-semibold text-[#0F766E] tabular-nums shrink-0">
                           {inCartQty}x
                         </span>
                       )}
@@ -273,16 +348,20 @@ export function PosCashierView({
                       </span>
                       <span
                         className={`text-xs font-medium tabular-nums ${
-                          product.stock <= 0
+                          maxSellable <= 0
                             ? 'text-red-700'
-                            : product.stock <= 5
+                            : maxSellable <= 5
                             ? 'text-amber-700'
                             : 'text-slate-500'
                         }`}
                       >
-                        {product.stock <= 0
-                          ? 'Habis'
-                          : `Stok: ${product.stock} ${product.unit}`}
+                        {maxSellable <= 0
+                          ? isOnSale
+                            ? 'Bahan habis'
+                            : 'Habis'
+                          : isOnSale
+                          ? `Bisa buat: ${maxSellable} ${product.unit}`
+                          : `Stok: ${maxSellable} ${product.unit}`}
                       </span>
                     </div>
                   </button>
@@ -368,7 +447,11 @@ export function PosCashierView({
                       <button
                         type="button"
                         onClick={() => onUpdateQty(item.productId, 1)}
-                        disabled={item.quantity >= item.maxStock}
+                        disabled={(() => {
+                          const p = productMap.get(item.productId);
+                          if (!p) return item.quantity >= item.maxStock;
+                          return item.quantity >= getAvailablePortionsInCart(p, cart, productMap);
+                        })()}
                         aria-label={`Tambah ${item.name}`}
                         className="w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                       >

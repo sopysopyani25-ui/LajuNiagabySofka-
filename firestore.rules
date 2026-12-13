@@ -49,7 +49,9 @@ service cloud.firestore {
         'userId', 'name', 'category', 'price', 'stock', 'unit', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'userId', 'name', 'sku', 'category', 'price', 'costPrice', 'stock', 'unit', 'createdAt', 'updatedAt'
+        'userId', 'name', 'sku', 'category', 'price', 'costPrice', 'stock', 'unit',
+        'itemType', 'useRecipe', 'recipeYield', 'recipeCostMode', 'recipeExtraCost',
+        'recipeItems', 'stockDeductionMode', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.userId) &&
       data.userId == request.auth.uid &&
@@ -58,8 +60,15 @@ service cloud.firestore {
       data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
       data.price is number && data.price >= 0 && data.price <= 1000000000 &&
       (!('costPrice' in data) || (data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 1000000000)) &&
-      data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
+      data.stock is number && data.stock >= 0 && data.stock <= 10000000 &&
       data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+      (!('itemType' in data) || data.itemType in ['finished_product', 'raw_material']) &&
+      (!('useRecipe' in data) || data.useRecipe is bool) &&
+      (!('recipeYield' in data) || (data.recipeYield is number && data.recipeYield >= 1 && data.recipeYield <= 100000)) &&
+      (!('recipeCostMode' in data) || data.recipeCostMode in ['per_unit', 'per_batch']) &&
+      (!('recipeExtraCost' in data) || (data.recipeExtraCost is number && data.recipeExtraCost >= 0 && data.recipeExtraCost <= 1000000000)) &&
+      (!('recipeItems' in data) || (data.recipeItems is list && data.recipeItems.size() <= 30 && (data.recipeItems.size() == 0 || data.recipeItems[0] is map))) &&
+      (!('stockDeductionMode' in data) || data.stockDeductionMode in ['batch_production', 'on_sale']) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -130,6 +139,34 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidProduction(data) {
+      return data.keys().hasAll([
+        'userId', 'productionNumber', 'productId', 'productName', 'unit',
+        'quantityProduced', 'materialsUsed', 'materialCostTotal', 'extraCostTotal',
+        'totalProductionCost', 'unitHpp', 'productionDate', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId', 'productionNumber', 'productId', 'productName', 'unit',
+        'quantityProduced', 'materialsUsed', 'materialCostTotal', 'extraCostTotal',
+        'totalProductionCost', 'unitHpp', 'productionDate', 'notes', 'createdAt'
+      ]) &&
+      isValidId(data.userId) &&
+      data.userId == request.auth.uid &&
+      data.productionNumber is string && data.productionNumber.size() >= 6 && data.productionNumber.size() <= 32 && data.productionNumber.matches('^[A-Z0-9\\-]+$') &&
+      isValidId(data.productId) &&
+      data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100 &&
+      data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+      data.quantityProduced is number && data.quantityProduced > 0 && data.quantityProduced <= 1000000 &&
+      data.materialsUsed is list && data.materialsUsed.size() >= 1 && data.materialsUsed.size() <= 30 && data.materialsUsed[0] is map &&
+      data.materialCostTotal is number && data.materialCostTotal >= 0 && data.materialCostTotal <= 1000000000 &&
+      data.extraCostTotal is number && data.extraCostTotal >= 0 && data.extraCostTotal <= 1000000000 &&
+      data.totalProductionCost is number && data.totalProductionCost >= 0 && data.totalProductionCost <= 1000000000 &&
+      data.unitHpp is number && data.unitHpp >= 0 && data.unitHpp <= 1000000000 &&
+      data.productionDate is string && data.productionDate.size() >= 8 && data.productionDate.size() <= 20 &&
+      (!('notes' in data) || (data.notes is string && data.notes.size() <= 250)) &&
+      data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
@@ -169,7 +206,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'sku', 'category', 'price', 'costPrice', 'stock', 'unit', 'updatedAt'
+          'name', 'sku', 'category', 'price', 'costPrice', 'stock', 'unit',
+          'itemType', 'useRecipe', 'recipeYield', 'recipeCostMode', 'recipeExtraCost',
+          'recipeItems', 'stockDeductionMode', 'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(productId) && existing().userId == request.auth.uid;
     }
@@ -215,6 +254,19 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(expenseId) && existing().userId == request.auth.uid;
+    }
+
+    match /productions/{productionId} {
+      allow get: if isSignedIn() && isValidId(productionId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(productionId) &&
+        isValidProduction(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+        get(/databases/$(database)/documents/products/$(incoming().productId)).data.userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

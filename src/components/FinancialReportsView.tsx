@@ -17,11 +17,13 @@ import type {
   PosTransaction,
   StoreExpense,
   StoreProduct,
+  StoreProduction,
   StoreProfile,
   StorePurchase,
 } from '../types';
 import { expenseCategoryLabel } from './PurchasesView';
 import { SalesTrendChart } from './SalesTrendChart';
+import { formatUnitCostRupiah, isRawMaterial } from '../utils/recipeMath';
 
 interface FinancialReportsViewProps {
   profile: StoreProfile;
@@ -29,6 +31,7 @@ interface FinancialReportsViewProps {
   transactions: PosTransaction[];
   purchases: StorePurchase[];
   expenses: StoreExpense[];
+  productions: StoreProduction[];
   onUpdateStoreProfile: (newStoreName: string) => Promise<void>;
   onGoToCashier: () => void;
 }
@@ -67,6 +70,7 @@ export function FinancialReportsView({
   transactions,
   purchases,
   expenses,
+  productions,
   onUpdateStoreProfile,
   onGoToCashier,
 }: FinancialReportsViewProps) {
@@ -242,25 +246,35 @@ export function FinancialReportsView({
     };
   }, [filteredTx, filteredPurchases, filteredExpenses, purchases]);
 
-  // 3. Inventory Valuation & COGS
+  const filteredProductions = useMemo(
+    () => productions.filter((pr) => inRange(pr.productionDate)),
+    [productions, dateBounds]
+  );
+
+  // 3. Inventory Valuation & COGS (separated cleanly across Finished Goods & Raw Materials)
   const inventoryValuation = useMemo(() => {
-    let totalCostValue = 0;
+    let finishedCostValue = 0;
     let totalRetailValue = 0;
-    let totalUnits = 0;
+    let rawMaterialCostValue = 0;
 
     const rows = products.map((p) => {
+      const raw = isRawMaterial(p);
       const cost = p.costPrice ?? 0;
-      const stockCost = p.stock * cost;
-      const stockRetail = p.stock * p.price;
-      const unitMargin = p.price - cost;
-      const marginPct = p.price > 0 ? (unitMargin / p.price) * 100 : 0;
+      const stockCost = Math.round(p.stock * cost);
+      const stockRetail = raw ? 0 : Math.round(p.stock * p.price);
+      const unitMargin = raw ? 0 : p.price - cost;
+      const marginPct = !raw && p.price > 0 ? (unitMargin / p.price) * 100 : 0;
 
-      totalUnits += p.stock;
-      totalCostValue += stockCost;
-      totalRetailValue += stockRetail;
+      if (raw) {
+        rawMaterialCostValue += stockCost;
+      } else {
+        finishedCostValue += stockCost;
+        totalRetailValue += stockRetail;
+      }
 
       return {
         product: p,
+        isRaw: raw,
         cost,
         stockCost,
         stockRetail,
@@ -270,10 +284,11 @@ export function FinancialReportsView({
     });
 
     return {
-      totalUnits,
-      totalCostValue,
+      finishedCostValue,
+      rawMaterialCostValue,
+      totalCostValue: finishedCostValue + rawMaterialCostValue,
       totalRetailValue,
-      potentialGrossProfit: totalRetailValue - totalCostValue,
+      potentialGrossProfit: totalRetailValue - finishedCostValue,
       rows,
     };
   }, [products]);
@@ -357,14 +372,15 @@ export function FinancialReportsView({
     lines.push('');
 
     pushRow(['VALUASI PERSEDIAAN & HPP PRODUK']);
-    pushRow(['Nama Produk', 'Stok', 'Satuan', 'HPP Rata-rata', 'Harga Jual', 'Nilai Aset HPP']);
+    pushRow(['Nama Item', 'Jenis', 'Stok', 'Satuan', 'HPP Rata-rata', 'Harga Jual', 'Nilai Aset HPP']);
     for (const r of inventoryValuation.rows) {
       pushRow([
         r.product.name,
+        r.isRaw ? 'Bahan Baku' : 'Produk Siap Jual',
         r.product.stock,
         r.product.unit,
         r.cost,
-        r.product.price,
+        r.isRaw ? 0 : r.product.price,
         r.stockCost,
       ]);
     }
@@ -812,14 +828,17 @@ export function FinancialReportsView({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">
-                Nilai Aset Modal Persediaan ({inventoryValuation.totalUnits} unit)
+                Nilai Aset Produk Jadi &amp; Bahan Baku
               </p>
               <p className="font-display text-xl font-bold text-slate-900 tabular-nums mt-1">
                 {formatRupiah(inventoryValuation.totalCostValue)}
               </p>
+              <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                Bahan Baku: {formatRupiah(inventoryValuation.rawMaterialCostValue)}
+              </p>
             </div>
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <p className="text-xs text-slate-500">Potensi Omzet Jual</p>
+              <p className="text-xs text-slate-500">Potensi Omzet Produk Jadi</p>
               <p className="font-display text-xl font-bold text-slate-900 tabular-nums mt-1">
                 {formatRupiah(inventoryValuation.totalRetailValue)}
               </p>
@@ -834,16 +853,16 @@ export function FinancialReportsView({
 
           {inventoryValuation.rows.length === 0 ? (
             <p className="text-sm text-slate-500 py-8 text-center">
-              Belum ada produk terdaftar untuk dinilai persediaannya.
+              Belum ada produk atau bahan baku terdaftar.
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-3 pr-4 font-semibold">Produk</th>
+                    <th className="py-3 pr-4 font-semibold">Item</th>
                     <th className="py-3 px-3 font-semibold text-right">Stok</th>
-                    <th className="py-3 px-3 font-semibold text-right">HPP Rata-rata</th>
+                    <th className="py-3 px-3 font-semibold text-right">HPP / Modal</th>
                     <th className="py-3 px-3 font-semibold text-right">Harga Jual</th>
                     <th className="py-3 px-3 font-semibold text-right">Margin/Unit</th>
                     <th className="py-3 pl-3 font-semibold text-right">Nilai Aset HPP</th>
@@ -854,23 +873,31 @@ export function FinancialReportsView({
                     <tr key={r.product.id}>
                       <td className="py-3 pr-4">
                         <p className="font-semibold text-slate-900">{r.product.name}</p>
-                        <p className="text-xs text-slate-500">{r.product.category}</p>
+                        <p className="text-xs text-slate-500">
+                          {r.isRaw ? 'Bahan Baku' : 'Produk Siap Jual'} · {r.product.category}
+                        </p>
                       </td>
                       <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
                         {r.product.stock} {r.product.unit}
                       </td>
                       <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-                        {formatRupiah(r.cost)}
+                        {formatUnitCostRupiah(r.cost)}
                       </td>
                       <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-                        {formatRupiah(r.product.price)}
+                        {r.isRaw ? '—' : formatRupiah(r.product.price)}
                       </td>
                       <td
                         className={`py-3 px-3 text-right tabular-nums whitespace-nowrap font-medium ${
-                          r.unitMargin >= 0 ? 'text-teal-800' : 'text-red-700'
+                          r.isRaw
+                            ? 'text-slate-400'
+                            : r.unitMargin >= 0
+                            ? 'text-[#0F766E]'
+                            : 'text-red-700'
                         }`}
                       >
-                        {formatRupiah(r.unitMargin)} ({r.marginPct.toFixed(0)}%)
+                        {r.isRaw
+                          ? '—'
+                          : `${formatRupiah(r.unitMargin)} (${r.marginPct.toFixed(0)}%)`}
                       </td>
                       <td className="py-3 pl-3 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                         {formatRupiah(r.stockCost)}
@@ -1091,6 +1118,50 @@ export function FinancialReportsView({
               </form>
             </section>
           </div>
+
+          {/* Riwayat Produksi Batch */}
+          <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
+            <h3 className="font-display text-lg font-semibold text-slate-900">
+              Riwayat Produksi Batch ({filteredProductions.length})
+            </h3>
+            {filteredProductions.length === 0 ? (
+              <p className="text-sm text-slate-500 py-4 text-center">
+                Belum ada catatan produksi batch pada periode ini.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredProductions.map((pr) => (
+                  <div
+                    key={pr.id}
+                    className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="font-mono text-xs font-semibold text-slate-900">
+                        #{pr.productionNumber} · {pr.productionDate}
+                      </p>
+                      <p className="text-sm font-semibold text-slate-800">
+                        {pr.productName} (+{pr.quantityProduced} {pr.unit})
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Bahan terpakai:{' '}
+                        {pr.materialsUsed
+                          .map((m) => `${m.quantityUsed} ${m.unit} ${m.materialName}`)
+                          .join(', ')}
+                      </p>
+                    </div>
+                    <div className="sm:text-right shrink-0">
+                      <p className="text-sm font-bold text-[#0F766E] tabular-nums">
+                        HPP: {formatRupiah(pr.unitHpp)} / {pr.unit}
+                      </p>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        Total Biaya: {formatRupiah(pr.totalProductionCost)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
     </div>

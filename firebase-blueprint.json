@@ -94,7 +94,38 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 20,
-          "description": "Stock unit (e.g. pcs, kg, botol, bungkus)."
+          "description": "Stock unit (e.g. pcs, gram, ml, kg, botol, bungkus)."
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["finished_product", "raw_material"],
+          "description": "Distinguishes between finished goods sold in POS and raw materials."
+        },
+        "useRecipe": {
+          "type": "boolean",
+          "description": "Whether finished product uses a Bill of Materials recipe for automated HPP."
+        },
+        "recipeYield": {
+          "type": "number",
+          "description": "Number of finished units produced per single recipe batch."
+        },
+        "recipeCostMode": {
+          "type": "string",
+          "enum": ["per_unit", "per_batch"],
+          "description": "Whether operational/labor/packaging cost applies per unit or per batch."
+        },
+        "recipeExtraCost": {
+          "type": "number",
+          "description": "Operational, labor, or packaging cost in IDR."
+        },
+        "recipeItems": {
+          "type": "array",
+          "description": "Bounded list of raw material ingredients and quantities (max 30)."
+        },
+        "stockDeductionMode": {
+          "type": "string",
+          "enum": ["batch_production", "on_sale"],
+          "description": "Whether stock is produced in batches beforehand or deducted from raw materials upon sale."
         },
         "createdAt": {
           "type": "string",
@@ -324,6 +355,101 @@
         "paymentMethod",
         "createdAt"
       ]
+    },
+    "Production": {
+      "title": "Production",
+      "description": "Batch production run converting raw materials into finished product stock with automated recipe HPP.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID matching auth.uid."
+        },
+        "productionNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Unique production batch code."
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Finished product document ID."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Finished product name snapshot."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Finished product unit."
+        },
+        "quantityProduced": {
+          "type": "number",
+          "description": "Quantity of finished units produced in this batch."
+        },
+        "materialsUsed": {
+          "type": "array",
+          "description": "Bounded list of raw materials consumed (1 to 30 items)."
+        },
+        "materialCostTotal": {
+          "type": "number",
+          "description": "Total raw material cost consumed in IDR."
+        },
+        "extraCostTotal": {
+          "type": "number",
+          "description": "Operational/labor/packaging cost applied in IDR."
+        },
+        "totalProductionCost": {
+          "type": "number",
+          "description": "Total batch production cost (materialCostTotal + extraCostTotal)."
+        },
+        "unitHpp": {
+          "type": "number",
+          "description": "Calculated HPP per finished unit in IDR."
+        },
+        "productionDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "description": "Production date in YYYY-MM-DD."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 250,
+          "description": "Optional batch notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "productionNumber",
+        "productId",
+        "productName",
+        "unit",
+        "quantityProduced",
+        "materialsUsed",
+        "materialCostTotal",
+        "extraCostTotal",
+        "totalProductionCost",
+        "unitHpp",
+        "productionDate",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -337,7 +463,7 @@
       "schema": {
         "$ref": "#/entities/Product"
       },
-      "description": "Merchant product catalog, stock, and moving-average costPrice (HPP) isolated by userId."
+      "description": "Merchant product catalog (finished products & raw materials), stock, recipes, and HPP isolated by userId."
     },
     "/transactions/{transactionId}": {
       "schema": {
@@ -349,13 +475,19 @@
       "schema": {
         "$ref": "#/entities/Purchase"
       },
-      "description": "Goods purchase / restock records isolated by userId."
+      "description": "Goods & raw material purchase records isolated by userId."
     },
     "/expenses/{expenseId}": {
       "schema": {
         "$ref": "#/entities/Expense"
       },
       "description": "Operational expense records isolated by userId."
+    },
+    "/productions/{productionId}": {
+      "schema": {
+        "$ref": "#/entities/Production"
+      },
+      "description": "Batch production logs isolated by userId."
     }
   }
 }

@@ -7,6 +7,17 @@ export interface StoreProfile {
   updatedAt?: unknown;
 }
 
+export type ProductItemType = 'finished_product' | 'raw_material';
+export type RecipeCostMode = 'per_unit' | 'per_batch';
+export type StockDeductionMode = 'batch_production' | 'on_sale';
+
+export interface RecipeIngredient {
+  materialId: string;
+  materialName: string;
+  unit: string;
+  quantity: number;
+}
+
 export interface StoreProduct {
   id: string;
   userId: string;
@@ -17,6 +28,13 @@ export interface StoreProduct {
   costPrice?: number;
   stock: number;
   unit: string;
+  itemType?: ProductItemType;
+  useRecipe?: boolean;
+  recipeYield?: number;
+  recipeCostMode?: RecipeCostMode;
+  recipeExtraCost?: number;
+  recipeItems?: RecipeIngredient[];
+  stockDeductionMode?: StockDeductionMode;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -107,5 +125,32 @@ export interface StoreExpense {
   amount: number;
   expenseDate: string;
   paymentMethod: PosPaymentMethod;
+  createdAt?: unknown;
+}
+
+export interface ProductionMaterialUsage {
+  materialId: string;
+  materialName: string;
+  unit: string;
+  quantityUsed: number;
+  unitCost: number;
+  totalCost: number;
+}
+
+export interface StoreProduction {
+  id: string;
+  userId: string;
+  productionNumber: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  quantityProduced: number;
+  materialsUsed: ProductionMaterialUsage[];
+  materialCostTotal: number;
+  extraCostTotal: number;
+  totalProductionCost: number;
+  unitHpp: number;
+  productionDate: string;
+  notes?: string;
   createdAt?: unknown;
 }
