@@ -7,6 +7,8 @@ import {
   logoutUser,
   mapDatabaseErrorMessage,
 } from '../firebase';
+import type { BusinessMode } from '../types';
+import { BusinessModeSelector } from './BusinessModeSelector';
 
 interface StoreSetupScreenProps {
   user: User;
@@ -23,9 +25,20 @@ const BUSINESS_CATEGORIES = [
   'Lainnya',
 ];
 
+function suggestModeForCategory(cat: string): BusinessMode {
+  if (cat === 'Kuliner / Minuman' || cat === 'Roti & Kue') {
+    return 'culinary_production';
+  }
+  if (cat === 'Lainnya') {
+    return 'hybrid';
+  }
+  return 'retail';
+}
+
 export function StoreSetupScreen({ user, onProfileSaved }: StoreSetupScreenProps) {
   const [storeName, setStoreName] = useState('');
   const [businessCategory, setBusinessCategory] = useState(BUSINESS_CATEGORIES[0]);
+  const [businessMode, setBusinessMode] = useState<BusinessMode>('retail');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -46,6 +59,7 @@ export function StoreSetupScreen({ user, onProfileSaved }: StoreSetupScreenProps
         storeName: cleanName,
         ownerEmail: (user.email || 'user@umkm.local').slice(0, 150),
         businessCategory,
+        businessMode,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -58,11 +72,11 @@ export function StoreSetupScreen({ user, onProfileSaved }: StoreSetupScreenProps
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm">
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm">
         <div className="flex items-center justify-between gap-4 mb-6">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-teal-50 text-teal-800 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-teal-50 text-[#0F766E] flex items-center justify-center shrink-0">
               <Store className="w-5 h-5" />
             </div>
             <div>
@@ -91,7 +105,7 @@ export function StoreSetupScreen({ user, onProfileSaved }: StoreSetupScreenProps
           Siapkan Profil Toko Anda
         </h1>
         <p className="text-sm text-slate-600 leading-relaxed mb-6">
-          Masukkan nama toko atau usaha UMKM Anda. Nama ini akan tampil pada dashboard dan struk kasir.
+          Masukkan nama toko dan pilih mode operasional yang paling sesuai dengan jenis usaha Anda. Mode ini dapat diubah kapan saja nanti.
         </p>
 
         {errorMsg && (
@@ -105,51 +119,68 @@ export function StoreSetupScreen({ user, onProfileSaved }: StoreSetupScreenProps
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="store-name-input"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
-            >
-              Nama Toko / Usaha
-            </label>
-            <input
-              id="store-name-input"
-              type="text"
-              required
-              minLength={2}
-              maxLength={80}
-              value={storeName}
-              onChange={(e) => setStoreName(e.target.value)}
-              placeholder="Contoh: Toko Berkah Jaya"
-              className="w-full min-h-[46px] px-4 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="store-name-input"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Nama Toko / Usaha
+              </label>
+              <input
+                id="store-name-input"
+                type="text"
+                required
+                minLength={2}
+                maxLength={80}
+                value={storeName}
+                onChange={(e) => setStoreName(e.target.value)}
+                placeholder="Contoh: Toko Berkah Jaya"
+                className="w-full min-h-[46px] px-4 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="store-cat-select"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Bidang Usaha
+              </label>
+              <select
+                id="store-cat-select"
+                value={businessCategory}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setBusinessCategory(nextCat);
+                  setBusinessMode(suggestModeForCategory(nextCat));
+                }}
+                className="w-full min-h-[46px] px-3.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+              >
+                {BUSINESS_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
-            <label
-              htmlFor="store-cat-select"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
-            >
-              Bidang Usaha
-            </label>
-            <select
-              id="store-cat-select"
-              value={businessCategory}
-              onChange={(e) => setBusinessCategory(e.target.value)}
-              className="w-full min-h-[46px] px-3.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700"
-            >
-              {BUSINESS_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+            <p className="text-xs font-semibold text-slate-700 mb-2">
+              Mode Operasional Toko
+            </p>
+            <BusinessModeSelector
+              value={businessMode}
+              onChange={setBusinessMode}
+              compact
+            />
           </div>
 
           <button
             type="submit"
             disabled={saving}
-            className="w-full min-h-[48px] px-5 bg-teal-800 text-white text-sm font-semibold rounded-xl hover:bg-teal-900 disabled:bg-slate-300 transition-colors mt-2"
+            className="w-full min-h-[48px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 transition-colors mt-2"
           >
             {saving ? 'Menyimpan Profil...' : 'Simpan & Masuk ke Dashboard'}
           </button>

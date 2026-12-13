@@ -29,6 +29,7 @@ import {
   Plus,
   Receipt,
   Search,
+  Settings2,
   ShoppingCart,
   Store,
   Wallet,
@@ -43,6 +44,7 @@ import {
   OperationType,
 } from '../firebase';
 import type {
+  BusinessMode,
   PosCartItem,
   PosTransaction,
   ProductItemType,
@@ -54,6 +56,8 @@ import type {
 } from '../types';
 import { ProductModal, type ProductSavePayload } from './ProductModal';
 import { ProductionModal } from './ProductionModal';
+import { StoreSettingsModal } from './StoreSettingsModal';
+import { getBusinessModeLabel } from './BusinessModeSelector';
 import { PosCashierView } from './PosCashierView';
 import { PurchasesView } from './PurchasesView';
 import { FinancialReportsView } from './FinancialReportsView';
@@ -61,8 +65,10 @@ import { SalesTrendChart } from './SalesTrendChart';
 import {
   formatUnitCostRupiah,
   getAvailablePortionsInCart,
+  getEffectiveBusinessMode,
   getProductEffectiveHpp,
   isOnSaleRecipeProduct,
+  isProductionFeatureEnabled,
   isRawMaterial,
   roundQty,
 } from '../utils/recipeMath';
@@ -76,6 +82,9 @@ interface DashboardAppProps {
 type ActiveTab = 'dashboard' | 'kasir' | 'produk' | 'pembelian' | 'laporan';
 
 export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
+  const businessMode = getEffectiveBusinessMode(profile);
+  const productionEnabled = isProductionFeatureEnabled(businessMode);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [transactions, setTransactions] = useState<PosTransaction[]>([]);
@@ -103,8 +112,17 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   const [productionTargetProduct, setProductionTargetProduct] =
     useState<StoreProduct | null>(null);
 
+  // Store Settings Modal state
+  const [isStoreSettingsOpen, setIsStoreSettingsOpen] = useState(false);
+
   // POS Cart state
   const [posCart, setPosCart] = useState<PosCartItem[]>([]);
+
+  useEffect(() => {
+    if (!productionEnabled && itemTypeFilter === 'raw_material') {
+      setItemTypeFilter('all');
+    }
+  }, [productionEnabled, itemTypeFilter]);
 
   // Strict Data Isolation: Query strictly scoped to user.uid
   useEffect(() => {
@@ -275,10 +293,14 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   );
 
   const metrics = useMemo(() => {
-    const totalProducts = products.length;
     const finishedProducts = products.filter((p) => !isRawMaterial(p));
-    const rawMaterials = products.filter((p) => isRawMaterial(p));
-    const inventoryCostValue = products.reduce(
+    const rawMaterials = productionEnabled
+      ? products.filter((p) => isRawMaterial(p))
+      : [];
+    const visibleItems = productionEnabled ? products : finishedProducts;
+    const totalProducts = visibleItems.length;
+
+    const inventoryCostValue = visibleItems.reduce(
       (sum, p) => sum + Math.round(p.stock * (p.costPrice ?? 0)),
       0
     );
@@ -288,7 +310,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         ? getAvailablePortionsInCart(p, [], productMap)
         : p.stock;
 
-    const lowStockProducts = products.filter((p) => getEffectiveAvailable(p) <= 5);
+    const lowStockProducts = visibleItems.filter((p) => getEffectiveAvailable(p) <= 5);
     const lowStockCount = lowStockProducts.length;
     const totalSales = transactions.reduce((sum, tx) => sum + tx.totalAmount, 0);
 
@@ -318,11 +340,12 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
       totalSales,
       totalGrossProfit,
     };
-  }, [products, transactions, productMap]);
+  }, [products, transactions, productMap, productionEnabled]);
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return products.filter((p) => {
+      if (!productionEnabled && isRawMaterial(p)) return false;
       if (itemTypeFilter === 'finished_product' && isRawMaterial(p)) return false;
       if (itemTypeFilter === 'raw_material' && !isRawMaterial(p)) return false;
       if (stockFilter === 'low') {
@@ -338,7 +361,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         (p.sku && p.sku.toLowerCase().includes(q))
       );
     });
-  }, [products, itemTypeFilter, stockFilter, searchTerm, productMap]);
+  }, [products, productionEnabled, itemTypeFilter, stockFilter, searchTerm, productMap]);
 
   const posCartCount = posCart.reduce((s, item) => s + item.quantity, 0);
 
@@ -459,10 +482,14 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
     );
   };
 
-  const handleUpdateStoreProfile = async (newStoreName: string) => {
+  const handleUpdateStoreProfile = async (
+    newStoreName: string,
+    newBusinessMode: BusinessMode
+  ) => {
     try {
       await updateDoc(doc(db, 'profiles', user.uid), {
         storeName: newStoreName,
+        businessMode: newBusinessMode,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
@@ -494,7 +521,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
               [
                 { id: 'dashboard', label: 'Dashboard' },
                 { id: 'kasir', label: posCartCount > 0 ? `Kasir (${posCartCount})` : 'Kasir' },
-                { id: 'produk', label: `Produk (${products.length})` },
+                { id: 'produk', label: `Produk (${metrics.totalProducts})` },
                 { id: 'pembelian', label: 'Pembelian' },
                 { id: 'laporan', label: 'Laporan' },
               ] as { id: ActiveTab; label: string }[]
@@ -573,11 +600,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('kasir')}
-                  className="min-h-[44px] px-4 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  onClick={() => setIsStoreSettingsOpen(true)}
+                  className="min-h-[44px] px-3.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>Mulai Transaksi Kasir</span>
+                  <Settings2 className="w-4 h-4 text-[#0F766E]" />
+                  <span>Mode: {getBusinessModeLabel(businessMode)}</span>
                 </button>
                 <button
                   type="button"
@@ -590,6 +617,14 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                 >
                   <Package className="w-4 h-4 text-[#0F766E]" />
                   <span>Tambah Produk</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('kasir')}
+                  className="min-h-[44px] px-4 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Mulai Transaksi Kasir</span>
                 </button>
               </div>
             </section>
@@ -604,12 +639,16 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   <Package className="w-6 h-6" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-500">Total Produk &amp; Bahan</p>
+                  <p className="text-xs font-medium text-slate-500">
+                    {productionEnabled ? 'Total Produk & Bahan' : 'Total Produk'}
+                  </p>
                   <p className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums mt-0.5">
                     {metrics.totalProducts}
                   </p>
                   <p className="text-[11px] text-slate-400 tabular-nums truncate mt-0.5">
-                    {metrics.finishedCount} Jual · {metrics.rawMaterialCount} Bahan · Aset {formatRupiah(metrics.inventoryCostValue)}
+                    {productionEnabled
+                      ? `${metrics.finishedCount} Jual · ${metrics.rawMaterialCount} Bahan · Aset ${formatRupiah(metrics.inventoryCostValue)}`
+                      : `Aset HPP ${formatRupiah(metrics.inventoryCostValue)}`}
                   </p>
                 </div>
               </div>
@@ -828,63 +867,78 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
             {/* Category Tabs + Search + Stock Filter + Actions */}
             <div className="flex flex-col gap-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                {/* Item Type Filter: All / Produk Siap Jual / Bahan Baku */}
-                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto overflow-x-auto">
-                  <button
-                    type="button"
-                    onClick={() => setItemTypeFilter('all')}
-                    className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
-                      itemTypeFilter === 'all'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Semua ({products.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setItemTypeFilter('finished_product')}
-                    className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
-                      itemTypeFilter === 'finished_product'
-                        ? 'bg-white text-[#0F766E] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Produk Siap Jual ({metrics.finishedCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setItemTypeFilter('raw_material')}
-                    className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
-                      itemTypeFilter === 'raw_material'
-                        ? 'bg-white text-[#0F766E] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Bahan Baku ({metrics.rawMaterialCount})
-                  </button>
-                </div>
+                {/* Item Type Filter: All / Produk Siap Jual / Bahan Baku (only when Production mode enabled) */}
+                {productionEnabled ? (
+                  <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto overflow-x-auto">
+                    <button
+                      type="button"
+                      onClick={() => setItemTypeFilter('all')}
+                      className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                        itemTypeFilter === 'all'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Semua ({metrics.totalProducts})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setItemTypeFilter('finished_product')}
+                      className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                        itemTypeFilter === 'finished_product'
+                          ? 'bg-white text-[#0F766E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Produk Siap Jual ({metrics.finishedCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setItemTypeFilter('raw_material')}
+                      className={`min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                        itemTypeFilter === 'raw_material'
+                          ? 'bg-white text-[#0F766E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Bahan Baku ({metrics.rawMaterialCount})
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <span>Mode Retail · Produk Beli &amp; Jual Langsung</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsStoreSettingsOpen(true)}
+                      className="font-semibold text-[#0F766E] hover:underline whitespace-nowrap"
+                    >
+                      Ubah Mode
+                    </button>
+                  </div>
+                )}
 
                 {/* Production & Add CTA */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProductionTargetProduct(null);
-                      setIsProductionModalOpen(true);
-                    }}
-                    className="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
-                  >
-                    <Factory className="w-4 h-4 text-[#0F766E]" />
-                    <span>Catat Produksi</span>
-                  </button>
+                  {productionEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProductionTargetProduct(null);
+                        setIsProductionModalOpen(true);
+                      }}
+                      className="min-h-[44px] px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                    >
+                      <Factory className="w-4 h-4 text-[#0F766E]" />
+                      <span>Catat Produksi</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
                     onClick={() => {
                       setEditingProduct(null);
                       setModalDefaultItemType(
-                        itemTypeFilter === 'raw_material'
+                        productionEnabled && itemTypeFilter === 'raw_material'
                           ? 'raw_material'
                           : 'finished_product'
                       );
@@ -894,7 +948,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   >
                     <Plus className="w-4 h-4" />
                     <span>
-                      {itemTypeFilter === 'raw_material'
+                      {productionEnabled && itemTypeFilter === 'raw_material'
                         ? 'Tambah Bahan Baku'
                         : 'Tambah Produk'}
                     </span>
@@ -909,7 +963,11 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     type="search"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Cari nama produk, bahan, atau SKU..."
+                    placeholder={
+                      productionEnabled
+                        ? 'Cari nama produk, bahan, atau SKU...'
+                        : 'Cari nama produk atau SKU...'
+                    }
                     className="w-full min-h-[42px] pl-10 pr-3.5 text-sm bg-white border border-slate-200/80 shadow-xs rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                   />
                 </div>
@@ -956,22 +1014,24 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                   <Package className="w-7 h-7" />
                 </div>
                 <h2 className="font-display text-xl font-semibold text-slate-900">
-                  {products.length === 0
-                    ? `Belum ada produk atau bahan baku di ${profile.storeName}`
+                  {metrics.totalProducts === 0
+                    ? `Belum ada produk di ${profile.storeName}`
                     : 'Item tidak ditemukan'}
                 </h2>
                 <p className="text-sm text-slate-500 max-w-md mx-auto">
-                  {products.length === 0
-                    ? 'Tambahkan Bahan Baku (tepung, gula, kopi, kemasan) atau Produk Siap Jual dengan kalkulator resep HPP otomatis.'
+                  {metrics.totalProducts === 0
+                    ? productionEnabled
+                      ? 'Tambahkan Bahan Baku (tepung, gula, kopi, kemasan) atau Produk Siap Jual dengan tipe Barang Jadi, Racikan Dadakan, atau Produksi Batch.'
+                      : 'Tambahkan produk pertama Anda untuk mulai mencatat stok dan melayani transaksi kasir.'
                     : 'Coba ubah filter kategori, status stok, atau kata kunci pencarian.'}
                 </p>
-                {products.length === 0 && (
+                {metrics.totalProducts === 0 && (
                   <button
                     type="button"
                     onClick={() => {
                       setEditingProduct(null);
                       setModalDefaultItemType(
-                        itemTypeFilter === 'raw_material'
+                        productionEnabled && itemTypeFilter === 'raw_material'
                           ? 'raw_material'
                           : 'finished_product'
                       );
@@ -980,7 +1040,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     className="min-h-[46px] px-5 bg-[#0F766E] text-white text-sm font-semibold rounded-xl hover:bg-[#115E59] inline-flex items-center gap-2 shadow-sm"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Tambah Item Pertama</span>
+                    <span>Tambah Produk Pertama</span>
                   </button>
                 )}
               </div>
@@ -1134,7 +1194,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                             </button>
                           ) : (
                             <>
-                              {isBatchRecipe && (
+                              {productionEnabled && isBatchRecipe && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1191,6 +1251,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         {activeTab === 'pembelian' && (
           <PurchasesView
             userId={user.uid}
+            businessMode={businessMode}
             products={products}
             purchases={purchases}
             expenses={expenses}
@@ -1297,6 +1358,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         isOpen={isModalOpen}
         product={editingProduct}
         allProducts={products}
+        businessMode={businessMode}
         defaultItemType={modalDefaultItemType}
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveProduct}
@@ -1311,6 +1373,14 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         allProducts={products}
         onClose={() => setIsProductionModalOpen(false)}
         onSuccess={(msg) => setProductionBanner(msg)}
+      />
+
+      {/* Store Profile & Business Mode Settings Modal */}
+      <StoreSettingsModal
+        isOpen={isStoreSettingsOpen}
+        profile={profile}
+        onClose={() => setIsStoreSettingsOpen(false)}
+        onSave={handleUpdateStoreProfile}
       />
     </div>
   );

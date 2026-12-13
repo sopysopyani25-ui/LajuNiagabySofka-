@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { formatRupiah } from '../firebase';
 import type {
+  BusinessMode,
   ExpenseCategory,
   PosTransaction,
   StoreExpense,
@@ -23,7 +24,13 @@ import type {
 } from '../types';
 import { expenseCategoryLabel } from './PurchasesView';
 import { SalesTrendChart } from './SalesTrendChart';
-import { formatUnitCostRupiah, isRawMaterial } from '../utils/recipeMath';
+import { BusinessModeSelector } from './BusinessModeSelector';
+import {
+  formatUnitCostRupiah,
+  getEffectiveBusinessMode,
+  isProductionFeatureEnabled,
+  isRawMaterial,
+} from '../utils/recipeMath';
 
 interface FinancialReportsViewProps {
   profile: StoreProfile;
@@ -32,7 +39,10 @@ interface FinancialReportsViewProps {
   purchases: StorePurchase[];
   expenses: StoreExpense[];
   productions: StoreProduction[];
-  onUpdateStoreProfile: (newStoreName: string) => Promise<void>;
+  onUpdateStoreProfile: (
+    newStoreName: string,
+    newBusinessMode: BusinessMode
+  ) => Promise<void>;
   onGoToCashier: () => void;
 }
 
@@ -82,15 +92,20 @@ export function FinancialReportsView({
   const [customEnd, setCustomEnd] = useState(() => toLocalYmd(new Date()));
   const [reportTab, setReportTab] = useState<ReportSubTab>('laba_rugi');
 
+  const businessMode = getEffectiveBusinessMode(profile);
+  const productionEnabled = isProductionFeatureEnabled(businessMode);
+
   // Store profile form inside Rekap & Toko
   const [editStoreName, setEditStoreName] = useState(profile.storeName);
+  const [editBusinessMode, setEditBusinessMode] = useState<BusinessMode>(businessMode);
   const [savingStore, setSavingStore] = useState(false);
   const [storeSavedMsg, setStoreSavedMsg] = useState<string | null>(null);
   const [storeError, setStoreError] = useState<string | null>(null);
 
   useEffect(() => {
     setEditStoreName(profile.storeName);
-  }, [profile.storeName]);
+    setEditBusinessMode(getEffectiveBusinessMode(profile));
+  }, [profile]);
 
   const dateBounds = useMemo(() => {
     const today = new Date();
@@ -418,11 +433,11 @@ export function FinancialReportsView({
     }
     setSavingStore(true);
     try {
-      await onUpdateStoreProfile(clean);
-      setStoreSavedMsg('Nama toko berhasil diperbarui.');
+      await onUpdateStoreProfile(clean, editBusinessMode);
+      setStoreSavedMsg('Profil toko & mode usaha berhasil diperbarui.');
       setTimeout(() => setStoreSavedMsg(null), 2500);
     } catch (err) {
-      setStoreError(err instanceof Error ? err.message : 'Gagal memperbarui nama toko.');
+      setStoreError(err instanceof Error ? err.message : 'Gagal memperbarui profil toko.');
     } finally {
       setSavingStore(false);
     }
@@ -828,14 +843,18 @@ export function FinancialReportsView({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">
-                Nilai Aset Produk Jadi &amp; Bahan Baku
+                {productionEnabled
+                  ? 'Nilai Aset Produk Jadi & Bahan Baku'
+                  : 'Nilai Aset Persediaan (HPP)'}
               </p>
               <p className="font-display text-xl font-bold text-slate-900 tabular-nums mt-1">
                 {formatRupiah(inventoryValuation.totalCostValue)}
               </p>
-              <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                Bahan Baku: {formatRupiah(inventoryValuation.rawMaterialCostValue)}
-              </p>
+              {productionEnabled && (
+                <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                  Bahan Baku: {formatRupiah(inventoryValuation.rawMaterialCostValue)}
+                </p>
+              )}
             </div>
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">Potensi Omzet Produk Jadi</p>
@@ -1089,7 +1108,7 @@ export function FinancialReportsView({
                 </div>
               )}
 
-              <form onSubmit={handleStoreSubmit} className="space-y-3">
+              <form onSubmit={handleStoreSubmit} className="space-y-4">
                 <div>
                   <label
                     htmlFor="report-edit-store-name"
@@ -1108,60 +1127,74 @@ export function FinancialReportsView({
                     className="w-full min-h-[44px] px-3.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                   />
                 </div>
+
+                <div>
+                  <p className="text-xs font-semibold text-slate-700 mb-2">
+                    Pengaturan Mode Usaha
+                  </p>
+                  <BusinessModeSelector
+                    value={editBusinessMode}
+                    onChange={setEditBusinessMode}
+                    compact
+                  />
+                </div>
+
                 <button
                   type="submit"
                   disabled={savingStore}
-                  className="min-h-[44px] px-5 bg-[#0F766E] text-white text-xs font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 transition-colors"
+                  className="w-full sm:w-auto min-h-[44px] px-5 bg-[#0F766E] text-white text-xs font-semibold rounded-xl hover:bg-[#115E59] disabled:bg-slate-300 transition-colors"
                 >
-                  {savingStore ? 'Menyimpan...' : 'Perbarui Nama Toko'}
+                  {savingStore ? 'Menyimpan...' : 'Simpan Profil & Mode Usaha'}
                 </button>
               </form>
             </section>
           </div>
 
-          {/* Riwayat Produksi Batch */}
-          <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
-            <h3 className="font-display text-lg font-semibold text-slate-900">
-              Riwayat Produksi Batch ({filteredProductions.length})
-            </h3>
-            {filteredProductions.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4 text-center">
-                Belum ada catatan produksi batch pada periode ini.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {filteredProductions.map((pr) => (
-                  <div
-                    key={pr.id}
-                    className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div>
-                      <p className="font-mono text-xs font-semibold text-slate-900">
-                        #{pr.productionNumber} · {pr.productionDate}
-                      </p>
-                      <p className="text-sm font-semibold text-slate-800">
-                        {pr.productName} (+{pr.quantityProduced} {pr.unit})
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Bahan terpakai:{' '}
-                        {pr.materialsUsed
-                          .map((m) => `${m.quantityUsed} ${m.unit} ${m.materialName}`)
-                          .join(', ')}
-                      </p>
+          {/* Riwayat Produksi Batch (hidden in pure Retail mode) */}
+          {productionEnabled && (
+            <section className="bg-white border border-slate-200/80 shadow-sm rounded-xl p-5 sm:p-6 space-y-4">
+              <h3 className="font-display text-lg font-semibold text-slate-900">
+                Riwayat Produksi Batch ({filteredProductions.length})
+              </h3>
+              {filteredProductions.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4 text-center">
+                  Belum ada catatan produksi batch pada periode ini.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredProductions.map((pr) => (
+                    <div
+                      key={pr.id}
+                      className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-mono text-xs font-semibold text-slate-900">
+                          #{pr.productionNumber} · {pr.productionDate}
+                        </p>
+                        <p className="text-sm font-semibold text-slate-800">
+                          {pr.productName} (+{pr.quantityProduced} {pr.unit})
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Bahan terpakai:{' '}
+                          {pr.materialsUsed
+                            .map((m) => `${m.quantityUsed} ${m.unit} ${m.materialName}`)
+                            .join(', ')}
+                        </p>
+                      </div>
+                      <div className="sm:text-right shrink-0">
+                        <p className="text-sm font-bold text-[#0F766E] tabular-nums">
+                          HPP: {formatRupiah(pr.unitHpp)} / {pr.unit}
+                        </p>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          Total Biaya: {formatRupiah(pr.totalProductionCost)}
+                        </p>
+                      </div>
                     </div>
-                    <div className="sm:text-right shrink-0">
-                      <p className="text-sm font-bold text-[#0F766E] tabular-nums">
-                        HPP: {formatRupiah(pr.unitHpp)} / {pr.unit}
-                      </p>
-                      <p className="text-xs text-slate-500 tabular-nums">
-                        Total Biaya: {formatRupiah(pr.totalProductionCost)}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       )}
     </div>

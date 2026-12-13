@@ -8,6 +8,7 @@
 5. `transactions/{transactionId}` validates optional `totalCogs >= 0` and bounded `grossProfit`.
 6. `productions/{productionId}` enforces strictly positive `quantityProduced > 0`, bounded `materialsUsed` (`1..30`), non-negative `totalProductionCost` and `unitHpp`, immutable after creation (`update: false, delete: false`), and server `createdAt == request.time`.
 7. `expenses/{expenseId}` enforces strictly non-negative `amount`, allowed category enum, and immutable `userId`/`createdAt`.
+8. `profiles/{userId}` restricts optional `businessMode` strictly to `'retail' | 'culinary_production' | 'hybrid'` and prevents non-owner modifications or arbitrary profile shadow keys.
 
 ## 2. Dirty Dozen Adversarial Payloads
 1. Unauthenticated read or list on `/productions`, `/purchases`, or `/expenses` -> `PERMISSION_DENIED`
@@ -16,7 +17,7 @@
 4. User A creating a production log with `userId: uidB` -> `PERMISSION_DENIED`
 5. Client manipulating `totalAmount != subtotal + additionalCost` on `/purchases` -> `PERMISSION_DENIED`
 6. Client injecting shadow field `overrideHpp: true` on `/products` or `/productions` -> `PERMISSION_DENIED`
-7. Client setting invalid `itemType: 'admin_item'` or negative `costPrice` on `/products` -> `PERMISSION_DENIED`
+7. Client setting invalid `businessMode: 'enterprise_admin'` on `/profiles/{uid}` or `itemType: 'admin_item'` on `/products` -> `PERMISSION_DENIED`
 8. Client setting `quantityProduced <= 0` on `/productions` -> `PERMISSION_DENIED`
 9. Client forging `createdAt` != `request.time` on `/productions` or `/purchases` -> `PERMISSION_DENIED`
 10. Client mutating `materialsUsed` or `quantityProduced` on an existing `/productions` document -> `PERMISSION_DENIED`

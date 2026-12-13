@@ -30,6 +30,11 @@
           "maxLength": 60,
           "description": "Optional UMKM business category."
         },
+        "businessMode": {
+          "type": "string",
+          "enum": ["retail", "culinary_production", "hybrid"],
+          "description": "Active store operation mode controlling retail, recipe, and production features."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

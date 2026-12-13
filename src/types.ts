@@ -1,8 +1,11 @@
+export type BusinessMode = 'retail' | 'culinary_production' | 'hybrid';
+
 export interface StoreProfile {
   userId: string;
   storeName: string;
   ownerEmail: string;
   businessCategory?: string;
+  businessMode?: BusinessMode;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

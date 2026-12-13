@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Box,
   CheckCircle2,
+  Layers,
   PackagePlus,
   Plus,
   Receipt,
@@ -22,6 +24,7 @@ import {
   mapDatabaseErrorMessage,
 } from '../firebase';
 import type {
+  BusinessMode,
   ExpenseCategory,
   PosPaymentMethod,
   PurchaseLineItem,
@@ -33,6 +36,8 @@ import type {
 import {
   computeRecipeBreakdown,
   formatUnitCostRupiah,
+  isOnSaleRecipeProduct,
+  isProductionFeatureEnabled,
   isRawMaterial,
   roundQty,
   roundUnitCost,
@@ -40,10 +45,13 @@ import {
 
 interface PurchasesViewProps {
   userId: string;
+  businessMode?: BusinessMode;
   products: StoreProduct[];
   purchases: StorePurchase[];
   expenses: StoreExpense[];
 }
+
+type PurchaseScope = 'finished_product' | 'raw_material' | 'all';
 
 interface DraftPurchaseRow {
   productId: string;
@@ -71,11 +79,25 @@ function todayStr(): string {
 
 export function PurchasesView({
   userId,
+  businessMode = 'hybrid',
   products,
   purchases,
   expenses,
 }: PurchasesViewProps) {
+  const productionEnabled = isProductionFeatureEnabled(businessMode);
+
   const [subTab, setSubTab] = useState<'pembelian' | 'beban'>('pembelian');
+  const [purchaseScope, setPurchaseScope] = useState<PurchaseScope>(() =>
+    businessMode === 'culinary_production' ? 'raw_material' : 'finished_product'
+  );
+
+  useEffect(() => {
+    if (!productionEnabled) {
+      setPurchaseScope('finished_product');
+    } else if (businessMode === 'culinary_production' && purchaseScope === 'all') {
+      setPurchaseScope('raw_material');
+    }
+  }, [productionEnabled, businessMode, purchaseScope]);
 
   // Purchase form state
   const [supplierName, setSupplierName] = useState('');
@@ -100,20 +122,52 @@ export function PurchasesView({
   const [deletingExpId, setDeletingExpId] = useState<string | null>(null);
 
   const rawMaterialProducts = useMemo(
-    () => products.filter((p) => isRawMaterial(p)),
+    () => (productionEnabled ? products.filter((p) => isRawMaterial(p)) : []),
+    [products, productionEnabled]
+  );
+
+  // Finished products eligible for direct purchasing (excludes pure racikan-dadakan items)
+  const purchasableFinishedProducts = useMemo(
+    () =>
+      products.filter(
+        (p) => !isRawMaterial(p) && !isOnSaleRecipeProduct(p)
+      ),
     [products]
   );
 
-  const finishedProducts = useMemo(
-    () => products.filter((p) => !isRawMaterial(p)),
-    [products]
-  );
+  const scopedPool = useMemo(() => {
+    if (!productionEnabled || purchaseScope === 'finished_product') {
+      return purchasableFinishedProducts;
+    }
+    if (purchaseScope === 'raw_material') {
+      return rawMaterialProducts;
+    }
+    return [...rawMaterialProducts, ...purchasableFinishedProducts];
+  }, [
+    productionEnabled,
+    purchaseScope,
+    purchasableFinishedProducts,
+    rawMaterialProducts,
+  ]);
+
+  const handleChangeScope = (nextScope: PurchaseScope) => {
+    setPurchaseScope(nextScope);
+    if (rows.length > 0 && nextScope !== 'all') {
+      const nextPool =
+        nextScope === 'raw_material'
+          ? rawMaterialProducts
+          : purchasableFinishedProducts;
+      const validIds = new Set(nextPool.map((p) => p.id));
+      const filtered = rows.filter((r) => validIds.has(r.productId));
+      setRows(filtered);
+    }
+  };
 
   const handleAddRow = () => {
-    if (products.length === 0) return;
-    const orderedPool = [...rawMaterialProducts, ...finishedProducts];
+    if (scopedPool.length === 0) return;
     const unused =
-      orderedPool.find((p) => !rows.some((r) => r.productId === p.id)) ?? orderedPool[0];
+      scopedPool.find((p) => !rows.some((r) => r.productId === p.id)) ??
+      scopedPool[0];
     const defaultQty = isRawMaterial(unused) ? 1000 : 10;
     const defaultTotal = Math.round(defaultQty * (unused.costPrice ?? 0));
     setRows((prev) => [
@@ -456,7 +510,9 @@ export function PurchasesView({
                 Catat Pembelian Stok / Kulakan
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Stok barang dan HPP rata-rata tertimbang dihitung otomatis oleh sistem saat disimpan.
+                {productionEnabled
+                  ? 'Stok barang dagangan atau bahan baku beserta HPP rata-rata per satuan terkecil dihitung otomatis saat disimpan.'
+                  : 'Stok barang dagangan dan HPP rata-rata tertimbang dihitung otomatis oleh sistem saat disimpan.'}
               </p>
             </div>
 
@@ -474,6 +530,94 @@ export function PurchasesView({
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{purchaseSuccess}</span>
+              </div>
+            )}
+
+            {/* Smart Kulakan Type Selector (only shown when Bahan Baku / Production mode is enabled) */}
+            {productionEnabled && (
+              <div>
+                <p className="text-xs font-semibold text-slate-700 mb-2">
+                  Apa yang sedang Anda kulakan?
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleChangeScope('raw_material')}
+                    className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-2.5 ${
+                      purchaseScope === 'raw_material'
+                        ? 'bg-teal-50/70 border-[#0F766E] ring-1 ring-[#0F766E]'
+                        : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Layers
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        purchaseScope === 'raw_material'
+                          ? 'text-[#0F766E]'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">
+                        Bahan Baku
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Update stok &amp; modal per gram/ml/pcs
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleChangeScope('finished_product')}
+                    className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-2.5 ${
+                      purchaseScope === 'finished_product'
+                        ? 'bg-teal-50/70 border-[#0F766E] ring-1 ring-[#0F766E]'
+                        : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Box
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        purchaseScope === 'finished_product'
+                          ? 'text-[#0F766E]'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">
+                        Barang Jadi
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Tambah stok produk dagangan siap jual
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleChangeScope('all')}
+                    className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-2.5 ${
+                      purchaseScope === 'all'
+                        ? 'bg-teal-50/70 border-[#0F766E] ring-1 ring-[#0F766E]'
+                        : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <PackagePlus
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        purchaseScope === 'all'
+                          ? 'text-[#0F766E]'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">
+                        Campuran
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Gabung bahan baku &amp; barang jadi
+                      </p>
+                    </div>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -511,34 +655,48 @@ export function PurchasesView({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-slate-700">
-                  Daftar Barang Dibeli
+                  {purchaseScope === 'raw_material' && productionEnabled
+                    ? 'Daftar Bahan Baku Dibeli'
+                    : purchaseScope === 'finished_product'
+                    ? 'Daftar Barang Jadi Dibeli'
+                    : 'Daftar Item Dibeli'}
                 </p>
                 <button
                   type="button"
-                  disabled={products.length === 0}
+                  disabled={scopedPool.length === 0}
                   onClick={handleAddRow}
                   className="min-h-[38px] px-3 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg inline-flex items-center gap-1.5 disabled:opacity-40"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Baris Barang</span>
+                  <span>
+                    {purchaseScope === 'raw_material' && productionEnabled
+                      ? 'Tambah Bahan Baku'
+                      : 'Tambah Baris Barang'}
+                  </span>
                 </button>
               </div>
 
-              {products.length === 0 ? (
+              {scopedPool.length === 0 ? (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                  Tambahkan produk terlebih dahulu di tab Produk &amp; Stok sebelum mencatat pembelian.
+                  {purchaseScope === 'raw_material' && productionEnabled
+                    ? 'Belum ada data Bahan Baku. Tambahkan item bertipe "Bahan Baku" terlebih dahulu di tab Produk.'
+                    : 'Belum ada Barang Jadi terdaftar di tab Produk untuk dikulak.'}
                 </p>
               ) : rows.length === 0 ? (
                 <div className="border border-dashed border-slate-300 rounded-xl p-6 text-center">
                   <p className="text-xs text-slate-500 mb-3">
-                    Belum ada barang pada faktur pembelian ini.
+                    {purchaseScope === 'raw_material' && productionEnabled
+                      ? 'Pilih bahan baku yang dibeli, lalu masukkan berat/isi dan total harganya.'
+                      : 'Belum ada barang pada faktur pembelian ini.'}
                   </p>
                   <button
                     type="button"
                     onClick={handleAddRow}
                     className="min-h-[40px] px-4 text-xs font-semibold bg-teal-800 text-white rounded-xl hover:bg-teal-900"
                   >
-                    + Pilih Barang Pertama
+                    {purchaseScope === 'raw_material' && productionEnabled
+                      ? '+ Pilih Bahan Baku Pertama'
+                      : '+ Pilih Barang Pertama'}
                   </button>
                 </div>
               ) : (
@@ -550,7 +708,7 @@ export function PurchasesView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <select
-                          aria-label="Pilih bahan baku atau produk dibeli"
+                          aria-label="Pilih item dibeli"
                           value={item.row.productId}
                           onChange={(e) => {
                             const nextProd = products.find((p) => p.id === e.target.value);
@@ -563,23 +721,33 @@ export function PurchasesView({
                           }}
                           className="flex-1 min-h-[42px] px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                         >
-                          {rawMaterialProducts.length > 0 && (
-                            <optgroup label="Bahan Baku (Produksi)">
-                              {rawMaterialProducts.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  [Bahan Baku] {p.name} (Stok: {p.stock} {p.unit})
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {finishedProducts.length > 0 && (
-                            <optgroup label="Produk Siap Jual">
-                              {finishedProducts.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  [Produk Jual] {p.name} (Stok: {p.stock} {p.unit})
-                                </option>
-                              ))}
-                            </optgroup>
+                          {purchaseScope === 'all' && productionEnabled ? (
+                            <>
+                              {rawMaterialProducts.length > 0 && (
+                                <optgroup label="Bahan Baku (Produksi)">
+                                  {rawMaterialProducts.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      [Bahan Baku] {p.name} (Stok: {p.stock} {p.unit})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {purchasableFinishedProducts.length > 0 && (
+                                <optgroup label="Barang Jadi">
+                                  {purchasableFinishedProducts.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      [Barang Jadi] {p.name} (Stok: {p.stock} {p.unit})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </>
+                          ) : (
+                            scopedPool.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} (Stok: {p.stock} {p.unit})
+                              </option>
+                            ))
                           )}
                         </select>
 

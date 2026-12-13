@@ -1,9 +1,23 @@
 import type {
+  BusinessMode,
   PosCartItem,
   RecipeCostMode,
   RecipeIngredient,
   StoreProduct,
+  StoreProfile,
 } from '../types';
+
+export function getEffectiveBusinessMode(profile?: StoreProfile | null): BusinessMode {
+  return profile?.businessMode ?? 'hybrid';
+}
+
+export function isProductionFeatureEnabled(mode: BusinessMode): boolean {
+  return mode === 'culinary_production' || mode === 'hybrid';
+}
+
+export function isRetailTypeAllowed(mode: BusinessMode): boolean {
+  return mode === 'retail' || mode === 'hybrid';
+}
 
 export function roundQty(val: number): number {
   return Math.round(val * 1000) / 1000;

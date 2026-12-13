@@ -33,13 +33,14 @@ service cloud.firestore {
         'userId', 'storeName', 'ownerEmail', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'userId', 'storeName', 'ownerEmail', 'businessCategory', 'createdAt', 'updatedAt'
+        'userId', 'storeName', 'ownerEmail', 'businessCategory', 'businessMode', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.userId) &&
       data.userId == request.auth.uid &&
       data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 80 &&
       data.ownerEmail is string && data.ownerEmail.size() >= 5 && data.ownerEmail.size() <= 150 &&
       (!('businessCategory' in data) || (data.businessCategory is string && data.businessCategory.size() >= 2 && data.businessCategory.size() <= 60)) &&
+      (!('businessMode' in data) || data.businessMode in ['retail', 'culinary_production', 'hybrid']) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -185,7 +186,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'ownerEmail', 'businessCategory', 'updatedAt'
+          'storeName', 'ownerEmail', 'businessCategory', 'businessMode', 'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
     }
