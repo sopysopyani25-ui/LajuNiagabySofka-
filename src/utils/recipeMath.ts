@@ -19,6 +19,14 @@ export function isRetailTypeAllowed(mode: BusinessMode): boolean {
   return mode === 'retail' || mode === 'hybrid';
 }
 
+export function getEffectiveLowStockThreshold(profile?: StoreProfile | null): number {
+  const val = profile?.lowStockThreshold;
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return Math.round(val);
+  }
+  return 5;
+}
+
 export function roundQty(val: number): number {
   return Math.round(val * 1000) / 1000;
 }

@@ -33,7 +33,9 @@ service cloud.firestore {
         'userId', 'storeName', 'ownerEmail', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'userId', 'storeName', 'ownerEmail', 'businessCategory', 'businessMode', 'createdAt', 'updatedAt'
+        'userId', 'storeName', 'ownerEmail', 'businessCategory', 'businessMode',
+        'storeAddress', 'storePhone', 'receiptFooter', 'lowStockThreshold',
+        'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.userId) &&
       data.userId == request.auth.uid &&
@@ -41,6 +43,10 @@ service cloud.firestore {
       data.ownerEmail is string && data.ownerEmail.size() >= 5 && data.ownerEmail.size() <= 150 &&
       (!('businessCategory' in data) || (data.businessCategory is string && data.businessCategory.size() >= 2 && data.businessCategory.size() <= 60)) &&
       (!('businessMode' in data) || data.businessMode in ['retail', 'culinary_production', 'hybrid']) &&
+      (!('storeAddress' in data) || (data.storeAddress is string && data.storeAddress.size() <= 160)) &&
+      (!('storePhone' in data) || (data.storePhone is string && data.storePhone.size() <= 30)) &&
+      (!('receiptFooter' in data) || (data.receiptFooter is string && data.receiptFooter.size() <= 160)) &&
+      (!('lowStockThreshold' in data) || (data.lowStockThreshold is number && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 100000)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -189,7 +195,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'ownerEmail', 'businessCategory', 'businessMode', 'updatedAt'
+          'storeName', 'ownerEmail', 'businessCategory', 'businessMode',
+          'storeAddress', 'storePhone', 'receiptFooter', 'lowStockThreshold', 'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
     }

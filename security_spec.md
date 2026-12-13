@@ -8,7 +8,7 @@
 5. `transactions/{transactionId}` validates optional `subtotalAmount >= 0`, `discountAmount >= 0`, exact `totalAmount == subtotalAmount - discountAmount` when discount fields are provided, optional `totalCogs >= 0`, and bounded `grossProfit`.
 6. `productions/{productionId}` enforces strictly positive `quantityProduced > 0`, bounded `materialsUsed` (`1..30`), non-negative `totalProductionCost` and `unitHpp`, immutable after creation (`update: false, delete: false`), and server `createdAt == request.time`.
 7. `expenses/{expenseId}` enforces strictly non-negative `amount`, allowed category enum, and immutable `userId`/`createdAt`.
-8. `profiles/{userId}` restricts optional `businessMode` strictly to `'retail' | 'culinary_production' | 'hybrid'` and prevents non-owner modifications or arbitrary profile shadow keys.
+8. `profiles/{userId}` restricts optional `businessMode` strictly to `'retail' | 'culinary_production' | 'hybrid'`, bounds optional `storeAddress`, `storePhone`, `receiptFooter`, and `lowStockThreshold` (`0..100000`), and prevents non-owner modifications or arbitrary profile shadow keys.
 
 ## 2. Dirty Dozen Adversarial Payloads
 1. Unauthenticated read or list on `/productions`, `/purchases`, or `/expenses` -> `PERMISSION_DENIED`

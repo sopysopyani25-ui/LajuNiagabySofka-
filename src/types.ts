@@ -6,6 +6,10 @@ export interface StoreProfile {
   ownerEmail: string;
   businessCategory?: string;
   businessMode?: BusinessMode;
+  storeAddress?: string;
+  storePhone?: string;
+  receiptFooter?: string;
+  lowStockThreshold?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

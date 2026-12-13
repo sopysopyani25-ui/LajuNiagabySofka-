@@ -29,6 +29,7 @@ import {
   Plus,
   Receipt,
   Search,
+  Settings,
   Settings2,
   ShoppingCart,
   Store,
@@ -56,7 +57,10 @@ import type {
 } from '../types';
 import { ProductModal, type ProductSavePayload } from './ProductModal';
 import { ProductionModal } from './ProductionModal';
-import { StoreSettingsModal } from './StoreSettingsModal';
+import {
+  StoreSettingsView,
+  type StoreProfileUpdatePayload,
+} from './StoreSettingsView';
 import { getBusinessModeLabel } from './BusinessModeSelector';
 import { PosCashierView } from './PosCashierView';
 import { ReceiptModal } from './ReceiptModal';
@@ -67,6 +71,7 @@ import {
   formatUnitCostRupiah,
   getAvailablePortionsInCart,
   getEffectiveBusinessMode,
+  getEffectiveLowStockThreshold,
   getProductEffectiveHpp,
   isOnSaleRecipeProduct,
   isProductionFeatureEnabled,
@@ -80,11 +85,18 @@ interface DashboardAppProps {
   isOffline: boolean;
 }
 
-type ActiveTab = 'dashboard' | 'kasir' | 'produk' | 'pembelian' | 'laporan';
+type ActiveTab =
+  | 'dashboard'
+  | 'kasir'
+  | 'produk'
+  | 'pembelian'
+  | 'laporan'
+  | 'pengaturan';
 
 export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   const businessMode = getEffectiveBusinessMode(profile);
   const productionEnabled = isProductionFeatureEnabled(businessMode);
+  const lowStockThreshold = getEffectiveLowStockThreshold(profile);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [products, setProducts] = useState<StoreProduct[]>([]);
@@ -112,9 +124,6 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
   const [isProductionModalOpen, setIsProductionModalOpen] = useState(false);
   const [productionTargetProduct, setProductionTargetProduct] =
     useState<StoreProduct | null>(null);
-
-  // Store Settings Modal state
-  const [isStoreSettingsOpen, setIsStoreSettingsOpen] = useState(false);
 
   // POS Cart state
   const [posCart, setPosCart] = useState<PosCartItem[]>([]);
@@ -312,7 +321,9 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         ? getAvailablePortionsInCart(p, [], productMap)
         : p.stock;
 
-    const lowStockProducts = visibleItems.filter((p) => getEffectiveAvailable(p) <= 5);
+    const lowStockProducts = visibleItems.filter(
+      (p) => getEffectiveAvailable(p) <= lowStockThreshold
+    );
     const lowStockCount = lowStockProducts.length;
     const totalSales = transactions.reduce((sum, tx) => sum + tx.totalAmount, 0);
 
@@ -342,7 +353,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
       totalSales,
       totalGrossProfit,
     };
-  }, [products, transactions, productMap, productionEnabled]);
+  }, [products, transactions, productMap, productionEnabled, lowStockThreshold]);
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -354,7 +365,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         const avail = isOnSaleRecipeProduct(p)
           ? getAvailablePortionsInCart(p, [], productMap)
           : p.stock;
-        if (avail > 5) return false;
+        if (avail > lowStockThreshold) return false;
       }
       if (!q) return true;
       return (
@@ -363,7 +374,15 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         (p.sku && p.sku.toLowerCase().includes(q))
       );
     });
-  }, [products, productionEnabled, itemTypeFilter, stockFilter, searchTerm, productMap]);
+  }, [
+    products,
+    productionEnabled,
+    itemTypeFilter,
+    stockFilter,
+    searchTerm,
+    productMap,
+    lowStockThreshold,
+  ]);
 
   const posCartCount = posCart.reduce((s, item) => s + item.quantity, 0);
 
@@ -484,6 +503,22 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
     );
   };
 
+  const handleSaveStoreSettings = async (payload: StoreProfileUpdatePayload) => {
+    try {
+      await updateDoc(doc(db, 'profiles', user.uid), {
+        storeName: payload.storeName,
+        businessMode: payload.businessMode,
+        storeAddress: payload.storeAddress,
+        storePhone: payload.storePhone,
+        receiptFooter: payload.receiptFooter,
+        lowStockThreshold: payload.lowStockThreshold,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      throw new Error(mapDatabaseErrorMessage(err));
+    }
+  };
+
   const handleUpdateStoreProfile = async (
     newStoreName: string,
     newBusinessMode: BusinessMode
@@ -547,15 +582,30 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
             ))}
           </nav>
 
-          {/* Zone 3: Logout Action */}
-          <button
-            type="button"
-            onClick={() => logoutUser()}
-            className="min-h-[40px] px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Logout</span>
-          </button>
+          {/* Zone 3: Store Settings & Logout Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('pengaturan')}
+              aria-label="Pengaturan Toko"
+              className={`min-h-[40px] px-3 inline-flex items-center gap-1.5 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'pengaturan'
+                  ? 'bg-teal-50 text-[#0F766E] border-[#0F766E]/40'
+                  : 'text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Pengaturan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => logoutUser()}
+              className="min-h-[40px] px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -610,7 +660,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setIsStoreSettingsOpen(true)}
+                  onClick={() => setActiveTab('pengaturan')}
                   className="min-h-[44px] px-3.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Settings2 className="w-4 h-4 text-[#0F766E]" />
@@ -677,7 +727,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     {metrics.lowStockCount}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Produk stok &le; 5 unit
+                    Produk stok &le; {lowStockThreshold} unit
                   </p>
                 </div>
               </div>
@@ -803,7 +853,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                         Perlu Restok Segera ({metrics.lowStockCount} Produk)
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Stok tersisa 5 unit atau kurang. Tambah stok lewat Pembelian / Kulakan.
+                        Stok tersisa {lowStockThreshold} unit atau kurang. Tambah stok lewat Pembelian / Kulakan.
                       </p>
                     </div>
                   </div>
@@ -921,7 +971,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     <span>Mode Retail · Produk Beli &amp; Jual Langsung</span>
                     <button
                       type="button"
-                      onClick={() => setIsStoreSettingsOpen(true)}
+                      onClick={() => setActiveTab('pengaturan')}
                       className="font-semibold text-[#0F766E] hover:underline whitespace-nowrap"
                     >
                       Ubah Mode
@@ -1069,7 +1119,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
                     ? getAvailablePortionsInCart(product, [], productMap)
                     : product.stock;
                   const effectiveHpp = getProductEffectiveHpp(product, productMap);
-                  const isLow = effectiveStock > 0 && effectiveStock <= 5;
+                  const isLow = effectiveStock > 0 && effectiveStock <= lowStockThreshold;
                   const isOut = effectiveStock <= 0;
 
                   return (
@@ -1247,7 +1297,7 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         {activeTab === 'kasir' && (
           <PosCashierView
             userId={user.uid}
-            storeName={profile.storeName}
+            storeProfile={profile}
             products={products}
             cart={posCart}
             onAddToCart={handleAddToPosCart}
@@ -1281,6 +1331,15 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
             productions={productions}
             onUpdateStoreProfile={handleUpdateStoreProfile}
             onGoToCashier={() => setActiveTab('kasir')}
+          />
+        )}
+
+        {/* TAB 5: PENGATURAN TOKO (STORE SETTINGS) */}
+        {activeTab === 'pengaturan' && (
+          <StoreSettingsView
+            profile={profile}
+            onSave={handleSaveStoreSettings}
+            onBack={() => setActiveTab('dashboard')}
           />
         )}
       </main>
@@ -1387,18 +1446,10 @@ export function DashboardApp({ user, profile, isOffline }: DashboardAppProps) {
         onSuccess={(msg) => setProductionBanner(msg)}
       />
 
-      {/* Store Profile & Business Mode Settings Modal */}
-      <StoreSettingsModal
-        isOpen={isStoreSettingsOpen}
-        profile={profile}
-        onClose={() => setIsStoreSettingsOpen(false)}
-        onSave={handleUpdateStoreProfile}
-      />
-
       {/* Receipt Reprint / Share Modal from Recent Transactions */}
       <ReceiptModal
         receipt={viewingReceipt}
-        storeName={profile.storeName}
+        storeProfile={profile}
         onNewTransaction={() => setViewingReceipt(null)}
       />
     </div>

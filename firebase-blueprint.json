@@ -35,6 +35,25 @@
           "enum": ["retail", "culinary_production", "hybrid"],
           "description": "Active store operation mode controlling retail, recipe, and production features."
         },
+        "storeAddress": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Store street address printed on receipts."
+        },
+        "storePhone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Store WhatsApp or phone number printed on receipts."
+        },
+        "receiptFooter": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Custom footer message printed at the bottom of receipts."
+        },
+        "lowStockThreshold": {
+          "type": "number",
+          "description": "Default minimum stock threshold for low stock alerts."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

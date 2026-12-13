@@ -16,17 +16,18 @@ import {
   formatReceiptTimestamp,
   isWebBluetoothSupported,
   printReceiptViaBluetooth,
+  type StoreReceiptIdentity,
 } from '../utils/bluetoothPrinter';
 
 interface ReceiptModalProps {
   receipt: PosTransaction | null;
-  storeName: string;
+  storeProfile: StoreReceiptIdentity;
   onNewTransaction: () => void;
 }
 
 export function ReceiptModal({
   receipt,
-  storeName,
+  storeProfile,
   onNewTransaction,
 }: ReceiptModalProps) {
   const [printingBt, setPrintingBt] = useState(false);
@@ -45,7 +46,9 @@ export function ReceiptModal({
       ? receipt.subtotalAmount
       : receipt.items.reduce((sum, item) => sum + item.subtotal, 0);
   const discount = Math.max(0, receipt.discountAmount ?? 0);
-  const whatsappUrl = buildWhatsAppReceiptUrl(receipt, storeName, customerPhone);
+  const whatsappUrl = buildWhatsAppReceiptUrl(receipt, storeProfile, customerPhone);
+  const footerMessage =
+    storeProfile.receiptFooter?.trim() || 'Terima kasih sudah berbelanja!';
 
   const handleBluetoothPrint = async () => {
     setBtStatus(null);
@@ -60,7 +63,7 @@ export function ReceiptModal({
 
     setPrintingBt(true);
     try {
-      const { printerName } = await printReceiptViaBluetooth(receipt, storeName);
+      const { printerName } = await printReceiptViaBluetooth(receipt, storeProfile);
       setBtStatus({
         type: 'success',
         message: `Struk berhasil dikirim ke ${printerName}.`,
@@ -121,12 +124,19 @@ export function ReceiptModal({
             {/* Store Header */}
             <div className="text-center space-y-1 pb-3 border-b border-dashed border-slate-300">
               <p className="text-base font-bold text-slate-900 tracking-tight font-sans">
-                {storeName}
+                {storeProfile.storeName}
               </p>
-              <p className="text-[11px] text-slate-500">
-                LajuNiagabySofka · Kasir UMKM
-              </p>
-              <p className="text-[11px] text-slate-500">
+              {storeProfile.storeAddress?.trim() && (
+                <p className="text-[11px] text-slate-600 leading-snug">
+                  {storeProfile.storeAddress.trim()}
+                </p>
+              )}
+              {storeProfile.storePhone?.trim() && (
+                <p className="text-[11px] text-slate-600">
+                  WA: {storeProfile.storePhone.trim()}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-500 pt-0.5">
                 {formatReceiptTimestamp(receipt.createdAt)}
               </p>
             </div>
@@ -186,10 +196,10 @@ export function ReceiptModal({
 
             {/* Footer */}
             <div className="pt-3 text-center space-y-0.5 text-[11px] text-slate-500">
-              <p className="font-semibold text-slate-700">
-                Terima kasih sudah berbelanja!
+              <p className="font-semibold text-slate-700 whitespace-pre-line">
+                {footerMessage}
               </p>
-              <p>Barang yang sudah dibeli sesuai nota transaksi.</p>
+              <p className="text-[10px] text-slate-400">LajuNiagabySofka POS</p>
             </div>
           </div>
 

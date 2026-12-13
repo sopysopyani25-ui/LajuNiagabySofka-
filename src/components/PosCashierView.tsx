@@ -26,9 +26,11 @@ import type {
   PosPaymentMethod,
   PosTransaction,
   StoreProduct,
+  StoreProfile,
 } from '../types';
 import {
   getAvailablePortionsInCart,
+  getEffectiveLowStockThreshold,
   getProductEffectiveHpp,
   isOnSaleRecipeProduct,
   isRawMaterial,
@@ -38,7 +40,7 @@ import { ReceiptModal } from './ReceiptModal';
 
 interface PosCashierViewProps {
   userId: string;
-  storeName: string;
+  storeProfile: StoreProfile;
   products: StoreProduct[];
   cart: PosCartItem[];
   onAddToCart: (product: StoreProduct) => void;
@@ -71,7 +73,7 @@ function getProductTypeBadge(product: StoreProduct): {
 
 export function PosCashierView({
   userId,
-  storeName,
+  storeProfile,
   products,
   cart,
   onAddToCart,
@@ -79,6 +81,7 @@ export function PosCashierView({
   onRemoveItem,
   onClearCart,
 }: PosCashierViewProps) {
+  const lowStockThreshold = getEffectiveLowStockThreshold(storeProfile);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('tunai');
@@ -768,7 +771,9 @@ export function PosCashierView({
                       ) : (
                         <span
                           className={`text-[10px] sm:text-[11px] font-medium tabular-nums shrink-0 ${
-                            remainingAddable <= 5 ? 'text-amber-700 font-semibold' : 'text-slate-500'
+                            remainingAddable <= lowStockThreshold
+                              ? 'text-amber-700 font-semibold'
+                              : 'text-slate-500'
                           }`}
                         >
                           {isOnSale ? 'Sisa ' : 'Stok '}
@@ -848,7 +853,7 @@ export function PosCashierView({
       {/* Digital Receipt + Bluetooth 58mm + WhatsApp Modal */}
       <ReceiptModal
         receipt={lastReceipt}
-        storeName={storeName}
+        storeProfile={storeProfile}
         onNewTransaction={() => {
           setLastReceipt(null);
           resetCartInputs();

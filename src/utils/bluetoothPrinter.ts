@@ -1,5 +1,12 @@
 import type { PosPaymentMethod, PosTransaction } from '../types';
 
+export interface StoreReceiptIdentity {
+  storeName: string;
+  storeAddress?: string;
+  storePhone?: string;
+  receiptFooter?: string;
+}
+
 const COMMON_THERMAL_SERVICES = [
   '000018f0-0000-1000-8000-00805f9b34fb',
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
@@ -27,6 +34,7 @@ interface MinimalBluetoothService {
 interface MinimalBluetoothServer {
   connected: boolean;
   connect: () => Promise<MinimalBluetoothServer>;
+  disconnect?: () => void;
   getPrimaryServices: () => Promise<MinimalBluetoothService[]>;
 }
 
@@ -50,6 +58,25 @@ let cachedWriteChar: MinimalBluetoothCharacteristic | null = null;
 export function isWebBluetoothSupported(): boolean {
   if (typeof navigator === 'undefined') return false;
   return Boolean((navigator as NavigatorWithBluetooth).bluetooth);
+}
+
+export function getConnectedPrinterName(): string | null {
+  if (cachedPrinterDevice?.gatt?.connected && cachedWriteChar) {
+    return cachedPrinterDevice.name || 'Printer Thermal 58mm';
+  }
+  return null;
+}
+
+export function disconnectBluetoothPrinter(): void {
+  try {
+    if (cachedPrinterDevice?.gatt?.connected && cachedPrinterDevice.gatt.disconnect) {
+      cachedPrinterDevice.gatt.disconnect();
+    }
+  } catch {
+    // Ignore disconnect errors
+  }
+  cachedPrinterDevice = null;
+  cachedWriteChar = null;
 }
 
 export function formatAsciiRupiah(amount: number): string {
@@ -104,15 +131,29 @@ function padColumns(left: string, right: string, width = 32): string {
 
 function wrapCenter(text: string, width = 32): string[] {
   const clean = sanitizeAscii(text);
-  if (!clean) return [''];
+  if (!clean) return [];
+  const words = clean.split(' ');
   const lines: string[] = [];
-  for (let i = 0; i < clean.length; i += width) {
-    lines.push(clean.slice(i, i + width));
+  let current = '';
+
+  for (const word of words) {
+    if (!current) {
+      current = word.slice(0, width);
+    } else if (current.length + 1 + word.length <= width) {
+      current = `${current} ${word}`;
+    } else {
+      lines.push(current);
+      current = word.slice(0, width);
+    }
   }
+  if (current) lines.push(current);
   return lines;
 }
 
-function buildEscPosPayload(receipt: PosTransaction, storeName: string): Uint8Array {
+function buildEscPosPayload(
+  receipt: PosTransaction,
+  identity: StoreReceiptIdentity
+): Uint8Array {
   const encoder = new TextEncoder();
   const bytes: number[] = [];
 
@@ -134,17 +175,31 @@ function buildEscPosPayload(receipt: PosTransaction, storeName: string): Uint8Ar
   // Center align + Bold Store Name
   pushRaw(0x1b, 0x61, 0x01);
   pushRaw(0x1b, 0x45, 0x01);
-  for (const line of wrapCenter(storeName || 'Toko LajuNiagabySofka', 32)) {
+  for (const line of wrapCenter(identity.storeName || 'Toko LajuNiagabySofka', 32)) {
     pushLine(line);
   }
   pushRaw(0x1b, 0x45, 0x00);
-  pushLine('LajuNiagabySofka POS');
+
+  if (identity.storeAddress?.trim()) {
+    for (const line of wrapCenter(identity.storeAddress, 32)) {
+      pushLine(line);
+    }
+  }
+  if (identity.storePhone?.trim()) {
+    pushLine(`WA: ${sanitizeAscii(identity.storePhone).slice(0, 28)}`);
+  }
+
   pushLine(sanitizeAscii(formatReceiptTimestamp(receipt.createdAt)));
   pushLine(divider);
 
   // Left align metadata & items
   pushRaw(0x1b, 0x61, 0x00);
-  pushLine(padColumns(`No: ${receipt.receiptNumber}`, formatPaymentMethodLabel(receipt.paymentMethod)));
+  pushLine(
+    padColumns(
+      `No: ${receipt.receiptNumber}`,
+      formatPaymentMethodLabel(receipt.paymentMethod)
+    )
+  );
   pushLine(divider);
 
   for (const item of receipt.items) {
@@ -164,14 +219,23 @@ function buildEscPosPayload(receipt: PosTransaction, storeName: string): Uint8Ar
   pushLine(padColumns('TOTAL', formatAsciiRupiah(receipt.totalAmount)));
   pushRaw(0x1b, 0x45, 0x00);
 
-  pushLine(padColumns(`Bayar (${formatPaymentMethodLabel(receipt.paymentMethod)})`, formatAsciiRupiah(receipt.cashPaid)));
+  pushLine(
+    padColumns(
+      `Bayar (${formatPaymentMethodLabel(receipt.paymentMethod)})`,
+      formatAsciiRupiah(receipt.cashPaid)
+    )
+  );
   pushLine(padColumns('Kembalian', formatAsciiRupiah(receipt.changeAmount)));
   pushLine(divider);
 
   // Center footer
   pushRaw(0x1b, 0x61, 0x01);
-  pushLine('Terima kasih telah berbelanja!');
-  pushLine('Simpan struk sebagai bukti sah');
+  const footerText =
+    identity.receiptFooter?.trim() || 'Terima kasih telah berbelanja!';
+  for (const line of wrapCenter(footerText, 32)) {
+    pushLine(line);
+  }
+  pushLine('LajuNiagabySofka POS');
   pushRaw(0x0a, 0x0a, 0x0a, 0x0a);
 
   return new Uint8Array(bytes);
@@ -206,7 +270,10 @@ async function resolveWritableCharacteristic(): Promise<{
     if (msg.toLowerCase().includes('cancel')) {
       throw new Error('Pemilihan printer Bluetooth dibatalkan.');
     }
-    if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('disallowed')) {
+    if (
+      msg.toLowerCase().includes('permission') ||
+      msg.toLowerCase().includes('disallowed')
+    ) {
       throw new Error(
         'Akses Bluetooth dibatasi pada mode pratinjau/iframe. Buka tautan aplikasi langsung di tab baru Google Chrome untuk mencetak ke printer 58mm.'
       );
@@ -215,7 +282,9 @@ async function resolveWritableCharacteristic(): Promise<{
   }
 
   if (!device.gatt) {
-    throw new Error('Perangkat Bluetooth yang dipilih tidak mendukung koneksi GATT printer.');
+    throw new Error(
+      'Perangkat Bluetooth yang dipilih tidak mendukung koneksi GATT printer.'
+    );
   }
 
   const server = await device.gatt.connect();
@@ -252,18 +321,24 @@ async function resolveWritableCharacteristic(): Promise<{
   };
 }
 
-export async function printReceiptViaBluetooth(
-  receipt: PosTransaction,
-  storeName: string
-): Promise<{ printerName: string }> {
-  const { deviceName, characteristic } = await resolveWritableCharacteristic();
-  const payload = buildEscPosPayload(receipt, storeName);
-  const chunkSize = 20;
+export async function connectBluetoothPrinter(): Promise<{ printerName: string }> {
+  const { deviceName } = await resolveWritableCharacteristic();
+  return { printerName: deviceName };
+}
 
+async function sendEscPosBytes(
+  payload: Uint8Array,
+  deviceName: string,
+  characteristic: MinimalBluetoothCharacteristic
+): Promise<void> {
+  const chunkSize = 20;
   try {
     for (let offset = 0; offset < payload.length; offset += chunkSize) {
       const chunk = payload.slice(offset, offset + chunkSize);
-      if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
+      if (
+        characteristic.properties.writeWithoutResponse &&
+        characteristic.writeValueWithoutResponse
+      ) {
         await characteristic.writeValueWithoutResponse(chunk);
       } else if (characteristic.writeValueWithResponse) {
         await characteristic.writeValueWithResponse(chunk);
@@ -274,7 +349,6 @@ export async function printReceiptViaBluetooth(
       }
       await new Promise((resolve) => setTimeout(resolve, 18));
     }
-    return { printerName: deviceName };
   } catch (err) {
     cachedWriteChar = null;
     cachedPrinterDevice = null;
@@ -283,9 +357,56 @@ export async function printReceiptViaBluetooth(
   }
 }
 
+export async function printReceiptViaBluetooth(
+  receipt: PosTransaction,
+  identity: StoreReceiptIdentity
+): Promise<{ printerName: string }> {
+  const { deviceName, characteristic } = await resolveWritableCharacteristic();
+  const payload = buildEscPosPayload(receipt, identity);
+  await sendEscPosBytes(payload, deviceName, characteristic);
+  return { printerName: deviceName };
+}
+
+export async function printTestReceiptViaBluetooth(
+  identity: StoreReceiptIdentity
+): Promise<{ printerName: string }> {
+  const sampleReceipt: PosTransaction = {
+    id: 'test-print',
+    userId: 'test',
+    receiptNumber: 'TEST-58MM-OK',
+    items: [
+      {
+        productId: 'sample-1',
+        name: 'Produk Uji Coba 1',
+        unit: 'pcs',
+        quantity: 2,
+        unitPrice: 15000,
+        subtotal: 30000,
+      },
+      {
+        productId: 'sample-2',
+        name: 'Produk Uji Coba 2',
+        unit: 'pcs',
+        quantity: 1,
+        unitPrice: 10000,
+        subtotal: 10000,
+      },
+    ],
+    subtotalAmount: 40000,
+    discountAmount: 0,
+    totalAmount: 40000,
+    cashPaid: 50000,
+    changeAmount: 10000,
+    paymentMethod: 'tunai',
+    createdAt: new Date(),
+  };
+
+  return printReceiptViaBluetooth(sampleReceipt, identity);
+}
+
 export function buildWhatsAppReceiptText(
   receipt: PosTransaction,
-  storeName: string
+  identity: StoreReceiptIdentity
 ): string {
   const subtotal =
     typeof receipt.subtotalAmount === 'number'
@@ -293,13 +414,17 @@ export function buildWhatsAppReceiptText(
       : receipt.items.reduce((sum, item) => sum + item.subtotal, 0);
   const discount = Math.max(0, receipt.discountAmount ?? 0);
 
-  const lines: string[] = [
-    `*${storeName}*`,
-    `Struk Pembelian #${receipt.receiptNumber}`,
-    `Tanggal: ${formatReceiptTimestamp(receipt.createdAt)}`,
-    `Metode: ${formatPaymentMethodLabel(receipt.paymentMethod)}`,
-    '--------------------------------',
-  ];
+  const lines: string[] = [`*${identity.storeName}*`];
+  if (identity.storeAddress?.trim()) {
+    lines.push(identity.storeAddress.trim());
+  }
+  if (identity.storePhone?.trim()) {
+    lines.push(`WA Toko: ${identity.storePhone.trim()}`);
+  }
+  lines.push(`Struk Pembelian #${receipt.receiptNumber}`);
+  lines.push(`Tanggal: ${formatReceiptTimestamp(receipt.createdAt)}`);
+  lines.push(`Metode: ${formatPaymentMethodLabel(receipt.paymentMethod)}`);
+  lines.push('--------------------------------');
 
   for (const item of receipt.items) {
     lines.push(
@@ -318,17 +443,19 @@ export function buildWhatsAppReceiptText(
   );
   lines.push(`Kembali  : ${formatAsciiRupiah(receipt.changeAmount)}`);
   lines.push('--------------------------------');
-  lines.push('Terima kasih telah berbelanja!');
+  lines.push(
+    identity.receiptFooter?.trim() || 'Terima kasih telah berbelanja!'
+  );
 
   return lines.join('\n');
 }
 
 export function buildWhatsAppReceiptUrl(
   receipt: PosTransaction,
-  storeName: string,
+  identity: StoreReceiptIdentity,
   phoneNumber?: string
 ): string {
-  const text = buildWhatsAppReceiptText(receipt, storeName);
+  const text = buildWhatsAppReceiptText(receipt, identity);
   const cleanDigits = (phoneNumber ?? '').replace(/\D/g, '');
   let formattedPhone = '';
   if (cleanDigits.startsWith('0')) {
